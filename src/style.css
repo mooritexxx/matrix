@@ -324,8 +324,24 @@ nav .divider {
   overflow-wrap: anywhere;
   line-height: 1.6;
 }
+#invite h2 {
+  padding-right: 32px;
+}
 #notice {
   font-size: 13px;
+}
+.invite-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 22px;
+}
+#modal .invite-links a {
+  gap: 4px;
+  min-height: 32px;
+}
+.invite-links svg {
+  width: 16px;
+  height: 16px;
 }
 [hidden] {
   display: none !important;

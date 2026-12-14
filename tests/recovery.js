@@ -13,7 +13,13 @@ try {
   await p.route("**/*.firebaseio.com/**", (r) => r.fulfill({ json: {} }));
   await p.goto(url);
   await p.click("#send");
-  assert.match(await p.textContent("#instructions"), /No GitHub account/);
+  for (const section of ["#introCopy", "#invite", "#guide"]) {
+    assert.doesNotMatch(await p.textContent(section), /GitHub account/i);
+  }
+  assert.match(await p.textContent("#instructions"), /coding agent/i);
+  assert.match(await p.textContent("#notice"), /code.*public/i);
+  assert.match(await p.textContent("#prompt"), /approval before posting/);
+  assert.equal(await p.locator('#invite a[href="/protocol.txt"]').count(), 1);
   assert.equal(await p.locator('a[href="/recover.html"]').count(), 1);
   assert.match(await p.textContent("#prompt"), /protocol\.txt/);
   const calls = [];

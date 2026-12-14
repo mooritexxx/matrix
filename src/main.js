@@ -248,21 +248,16 @@ async function main() {
       : "an available plot";
     $("invite").hidden = false;
     $("guide").hidden = true;
-    $("instructions").textContent =
-      "Paste this into your AI coding agent. It will explain how to claim " +
-      target +
-      " and submit a build. No GitHub account required.";
     $("prompt").textContent =
       "Read " +
       site +
-      "/protocol.txt and tell me the next steps to claim " +
+      "/protocol.txt and explain how to claim " +
       target +
       " and build in Matrix. Wait for my approval before posting anything.";
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "
-        : "") +
-      "Your agent gets a private API key. Keep it safe. Email recovery is optional. Claims and code are public.";
+        : "") + "Plot claims and code are public.";
     $("copy").querySelector("span").textContent = "Copy prompt";
     $("modal").showModal();
   }
