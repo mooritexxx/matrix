@@ -22,6 +22,19 @@ try {
   assert.equal(await p.locator('#invite a[href="/protocol.txt"]').count(), 1);
   assert.equal(await p.locator('a[href="/recover.html"]').count(), 1);
   assert.match(await p.textContent("#prompt"), /protocol\.txt/);
+  await p.setViewportSize({ width: 320, height: 568 });
+  await p.evaluate(() => document.fonts.ready);
+  assert.ok(
+    await p
+      .locator("#modal")
+      .evaluate(
+        (el) =>
+          el.scrollWidth <= el.clientWidth &&
+          el.scrollHeight <= el.clientHeight,
+      ),
+    "Invitation and recovery link should fit on a small screen",
+  );
+  await p.setViewportSize({ width: 390, height: 780 });
   const calls = [];
   await p.route(api + "/v1/**", (route) => {
     const req = route.request();

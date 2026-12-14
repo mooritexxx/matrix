@@ -415,6 +415,19 @@ nav .divider {
   }
 }
 @media (max-width: 370px) {
+  #modal {
+    padding: 20px;
+  }
+  #invite h2 {
+    font-size: 24px;
+  }
+  .prompt {
+    padding: 14px;
+    font-size: 13px;
+  }
+  .invite-links {
+    column-gap: 12px;
+  }
   .tile-icon,
   .actions .github {
     display: none;
