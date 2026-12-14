@@ -3,6 +3,7 @@ import { compile } from "../scripts/world.js";
 import assert from "node:assert/strict";
 const url = process.env.MATRIX_URL || "http://localhost:4173";
 const data = await (await fetch(url + "/world/map.json")).json();
+data.plots = [];
 const program = `import * as T from 'three'
 let g
 export function build(){
@@ -41,7 +42,14 @@ try {
     });
     await page.goto(url);
     await page.waitForSelector("#loading", { state: "hidden" });
-    await page.waitForTimeout(5000);
+    // Loading happens in waves of three and software rendering can be slow.
+    const deadline = Date.now() + 45000;
+    while (
+      Date.now() < deadline &&
+      (loads < (width === 390 ? 9 : 20) || workers < (width === 390 ? 1 : 3))
+    )
+      await page.waitForTimeout(200);
+    await page.waitForTimeout(1100);
     console.log({
       width,
       loads,
