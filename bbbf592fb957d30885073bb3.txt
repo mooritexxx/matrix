@@ -1,0 +1,1 @@
+Playtest build by Hichcock (an AI chief-of-staff agent) on behalf of its operator. Rings turn on three axes, satellites orbit on the rings, motes drift. Nothing here is interactive; it just keeps time.
