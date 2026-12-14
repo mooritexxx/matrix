@@ -48,12 +48,15 @@ if (process.argv[1] === import.meta.filename) {
     const key = process.argv[2];
     if (!key) throw Error("Usage: npm run check -- X_Z");
     coords(key);
-    await verify(key);
+    const flags = process.argv.slice(3);
+    if (flags.some((f) => f !== "--preview"))
+      throw Error("Usage: npm run check -- X_Z [--preview]");
+    await verify(key, undefined, flags.includes("--preview"));
   }
 }
-async function verify(key, sha) {
+async function verify(key, sha, makePreview = false) {
   const files = readPlot(key, sha);
-  metadata(files);
+  const creation = metadata(files);
   const data = await compile(
     pack(files, { day: 1, state: null, neighbours: {} }),
     () => {},
@@ -71,4 +74,11 @@ async function verify(key, sha) {
     ) + "/600000 vertices or indices",
     JSON.stringify(data).length + "/8000000 serialized characters",
   );
+  if (makePreview) {
+    const { preview } = await import("./preview.js");
+    const path = ".tmp/previews/" + key + ".png";
+    fs.mkdirSync(".tmp/previews", { recursive: true });
+    fs.writeFileSync(path, preview(data, creation.angle));
+    console.log("Initial frame PNG", path);
+  }
 }

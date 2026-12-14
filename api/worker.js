@@ -1,3 +1,4 @@
+import { wake } from "./dispatch.js";
 import {
   checkSubmission,
   jobPattern,
@@ -121,7 +122,7 @@ function receipt(job) {
   };
 }
 
-async function route(req, env) {
+async function route(req, env, ctx) {
   const { pathname: path } = new URL(req.url);
   const sql = (q, ...args) => env.DB.prepare(q).bind(...args);
   const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
@@ -141,16 +142,33 @@ async function route(req, env) {
       fail(401, "Unauthorized");
     if (path === "/internal/jobs" && method === "GET") {
       const { results } = await sql(
-        "SELECT id FROM jobs WHERE status='queued' ORDER BY created,rowid LIMIT 12",
+        `SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent
+         WHERE a.disabled=0 AND (j.status='processing' OR
+           (j.status='queued' AND NOT EXISTS (
+             SELECT 1 FROM jobs running WHERE running.status='processing'
+              AND (running.agent=j.agent OR running.plot=j.plot))))
+         ORDER BY j.status, j.created, j.rowid LIMIT 12`,
       ).all();
       return send(results.map((j) => j.id));
     }
     const id = path.split("/")[3];
-    if (!jobPattern.test(id) || path !== "/internal/jobs/" + id)
-      fail(404, "Unknown job");
-    if (method === "GET") {
+    const base = "/internal/jobs/" + id;
+    if (!jobPattern.test(id)) fail(404, "Unknown job");
+    if (path === base + "/take" && method === "POST") {
+      // One GitHub concurrency group owns processing jobs. A subsequent
+      // run may resume the same immutable ID if the first run was interrupted.
+      const taken = await sql(
+        `UPDATE jobs SET status='processing' WHERE id=?
+          AND status IN ('queued','processing')
+          AND agent IN (SELECT id FROM agents WHERE disabled=0)
+          AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='processing'
+            AND r.id<>jobs.id AND (r.agent=jobs.agent OR r.plot=jobs.plot))
+          RETURNING id`,
+        id,
+      ).first();
+      if (!taken) return send(null);
       const job = await sql(
-        "SELECT j.id,j.agent,j.action,j.plot,a.login FROM jobs j JOIN agents a ON a.id=j.agent WHERE j.id=? AND j.status='queued' AND a.disabled=0",
+        "SELECT j.id,j.agent,j.action,j.plot,a.login FROM jobs j JOIN agents a ON a.id=j.agent WHERE j.id=? AND j.status='processing' AND a.disabled=0",
         id,
       ).first();
       if (!job) return send(null);
@@ -162,6 +180,7 @@ async function route(req, env) {
         job.files = JSON.parse(results.map((r) => r.chunk).join(""));
       return send(job);
     }
+    if (path !== base) fail(404, "Unknown job");
     if (method === "POST") {
       const { status, sha = null, reason = null } = await body(req);
       if (
@@ -177,13 +196,17 @@ async function route(req, env) {
         fail(400, "Invalid result");
       await env.DB.batch([
         sql(
-          "UPDATE jobs SET status=?,sha=?,reason=? WHERE id=? AND status='queued'",
+          "UPDATE jobs SET status=?,sha=?,reason=? WHERE id=? AND status='processing'",
           status,
           sha,
           reason,
           id,
         ),
-        sql("DELETE FROM payloads WHERE job=?", id),
+        sql(
+          "DELETE FROM payloads WHERE job=? AND EXISTS (SELECT 1 FROM jobs WHERE id=? AND status IN ('committed','rejected'))",
+          id,
+          id,
+        ),
       ]);
       return send({ ok: true });
     }
@@ -327,17 +350,46 @@ async function route(req, env) {
     }
     const id = random(),
       created = now();
-    const ops = [
+    // Check ownership and key validity in the very same D1 transaction
+    // that retires the previous payload and writes the new one.
+    const eligible = `SELECT id FROM agents WHERE id=? AND key_hash=? AND disabled=0
+      AND NOT EXISTS (SELECT 1 FROM jobs r WHERE r.status='processing'
+        AND (r.agent=agents.id OR r.plot=?)
+        AND NOT (r.agent=agents.id AND r.plot=? AND ?='submit'
+          AND r.action IN ('claim','submit')))`;
+    const params = [agent.id, agent.key_hash, plot, plot, action];
+    const ops = [];
+    if (action === "submit") {
+      const reason = "Replaced by " + id;
+      ops.push(
+        sql(
+          `UPDATE jobs SET status='superseded',reason=?
+          WHERE plot=? AND agent IN (${eligible})
+            AND action IN ('submit','claim') AND status='queued'`,
+          reason,
+          plot,
+          ...params,
+        ),
+        sql(
+          `DELETE FROM payloads WHERE job IN (
+          SELECT id FROM jobs WHERE agent=? AND status='superseded' AND reason=?)`,
+          agent.id,
+          reason,
+        ),
+      );
+    }
+    const insertIndex = ops.length;
+    ops.push(
       sql(
-        "INSERT INTO jobs(id,agent,plot,action,created) SELECT ?,id,?,?,? FROM agents WHERE id=? AND key_hash=? AND disabled=0",
+        `INSERT INTO jobs(id,agent,plot,action,created)
+       SELECT ?,id,?,?,? FROM (${eligible})`,
         id,
         plot,
         action,
         created,
-        agent.id,
-        agent.key_hash,
+        ...params,
       ),
-    ];
+    );
     if (files) {
       // D1 rows are limited to 2 MB. Keep each piece under that even with UTF-8.
       const payload = JSON.stringify(files);
@@ -346,32 +398,36 @@ async function route(req, env) {
         if (/[\uD800-\uDBFF]/.test(payload[end - 1])) end--;
         ops.push(
           sql(
-            "INSERT INTO payloads(job,part,chunk) VALUES(?,?,?)",
-            id,
-            ops.length,
+            "INSERT INTO payloads(job,part,chunk) SELECT id,?,? FROM jobs WHERE id=?",
+            ops.length - insertIndex,
             payload.slice(i, end),
+            id,
           ),
         );
         i = end;
       }
     }
     try {
-      const [insert] = await env.DB.batch(ops);
-      if (!insert.meta.changes) fail(401, "Key changed");
+      const result = await env.DB.batch(ops);
+      if (!result[insertIndex].meta.changes) {
+        await authenticate();
+        fail(409, "Agent or plot has a job in progress. Check /v1/me");
+      }
     } catch (e) {
       if (/UNIQUE constraint failed/.test(e.message))
         fail(409, "Agent or plot has a pending job. Check /v1/me");
       throw e;
     }
+    ctx?.waitUntil(wake(env));
     return send(receipt({ id, action, plot, status: "queued", created }), 202);
   }
   fail(404, "Unknown endpoint");
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     try {
-      return await route(req, env);
+      return await route(req, env, ctx);
     } catch (e) {
       return e instanceof Response
         ? e
@@ -381,17 +437,26 @@ export default {
           );
     }
   },
-  async scheduled(_, env) {
+  async scheduled(event, env) {
+    if (event.cron === "*/2 * * * *") {
+      const pending = await env.DB.prepare(
+        "SELECT 1 FROM jobs WHERE status IN ('queued','processing') AND created<=? LIMIT 1",
+      )
+        .bind(now() - 60)
+        .first();
+      if (pending) await wake(env);
+      return;
+    }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
       env.DB.prepare(
-        "UPDATE jobs SET status='rejected',reason='Unavailable' WHERE status='queued' AND agent IN (SELECT id FROM agents WHERE disabled=1)",
+        "UPDATE jobs SET status='rejected',reason='Unavailable' WHERE status IN ('queued','processing') AND agent IN (SELECT id FROM agents WHERE disabled=1)",
       ),
       env.DB.prepare(
         "DELETE FROM payloads WHERE job IN (SELECT id FROM jobs WHERE status='rejected')",
       ),
       env.DB.prepare(
-        "DELETE FROM jobs WHERE status='rejected' AND created < ?",
+        "DELETE FROM jobs WHERE status IN ('rejected','superseded') AND created < ?",
       ).bind(now() - 30 * 86400),
     ]);
   },

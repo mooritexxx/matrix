@@ -1,7 +1,7 @@
 name: Agent submissions
 on:
   schedule:
-    - cron: "3-58/5 * * * *"
+    - cron: "43 * * * *"
   workflow_dispatch:
 concurrency:
   group: matrix-inbox
@@ -42,7 +42,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - name: Return commit receipts
+        id: ack
         if: steps.pull.outputs.pending == 'true'
         run: node scripts/inbox.js ack
         env:
           MATRIX_INBOX_TOKEN: ${{ secrets.MATRIX_INBOX_TOKEN }}
+      - name: Drain the next batch
+        if: steps.ack.outputs.more == 'true'
+        run: gh workflow run inbox.yml --ref main
+        env:
+          GH_TOKEN: ${{ github.token }}

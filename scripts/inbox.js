@@ -35,7 +35,7 @@ switch (process.argv[2]) {
     for (const id of ids) {
       if (typeof id !== "string" || !jobPattern.test(id))
         throw Error("Invalid job");
-      const job = await request("/" + id);
+      const job = await request("/" + id + "/take", {});
       if (!job) continue;
       if (job.id !== id) throw Error("Job mismatch");
       coords(job.plot);
@@ -113,6 +113,12 @@ switch (process.argv[2]) {
       if (!jobPattern.test(id)) throw Error("Invalid receipt");
       await request("/" + id, result);
     }
+    // A burst can exceed our batch size or arrive during validation.
+    const more = await request();
+    fs.appendFileSync(
+      process.env.GITHUB_OUTPUT,
+      "more=" + Boolean(more.length) + "\n",
+    );
     break;
   }
   default:

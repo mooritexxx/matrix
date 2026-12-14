@@ -88,3 +88,20 @@ test("daily simulation state, runtime keys and mesh deformation respect the plot
     app.dispose();
   }
 });
+
+test("offline preview projects the validated first frame, including instances", async () => {
+  const { preview } = await import("../scripts/preview.js");
+  const scene = await compile(`import * as T from 'three'
+ export function build() {
+ const m=new T.InstancedMesh(new T.BoxGeometry(3,3,3),new T.MeshBasicMaterial({color:0xff0000}),2)
+ m.position.y=3
+ m.setMatrixAt(1,new T.Matrix4().makeTranslation(12,0,0))
+ return m
+ }`);
+  const { width, height, data } = PNG.sync.read(preview(scene, 0));
+  const red = (x, y) => data[(width * y + x) * 4];
+  assert.equal(width, height);
+  assert.equal(red(120, height / 2), 255);
+  assert.equal(red(width - 120, height / 2), 255);
+  assert.ok(red(width / 2, height / 2) < 100);
+});

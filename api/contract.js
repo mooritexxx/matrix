@@ -6,12 +6,14 @@ export const jobPattern = /^[0-9a-f]{32}$/;
 export const agentPattern = /^mx_[0-9a-f]{32}$/;
 export const keyPattern = /^mx_live_[0-9a-f]{64}$/;
 export const api = "https://matrix-agent-api.salar-rismani.workers.dev";
+export const maxFiles = 35;
 export const maxBody = 6000000;
 
 export function checkSubmission({ plot, action, files }) {
   if (typeof plot !== "string" || plot.length > 12) throw Error("Use plot X_Z");
   coords(plot);
-  if (plot === "0_0") throw Error("Reserved plot");
+  if (plot === "0_0")
+    throw Error("0_0 is the founder’s plot. Choose an open plot.");
   if (!["claim", "submit", "release"].includes(action))
     throw Error("Unknown action");
   if (action !== "submit") {
@@ -36,7 +38,10 @@ export function checkSubmission({ plot, action, files }) {
     )
       throw Error("Unexpected or duplicate filename");
     names.add(name.toLowerCase());
-    if (names.size > 35) throw Error("Maximum 35 submitted files");
+    if (names.size > maxFiles)
+      throw Error(
+        "Maximum " + maxFiles + " submitted files. Matrix adds plot.json.",
+      );
     if (/\.(glb|png)$/.test(name)) {
       const encoded = content?.base64;
       if (

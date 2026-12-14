@@ -8,7 +8,7 @@ import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import worker from "../api/worker.js";
-import { api } from "../api/contract.js";
+import { api, checkSubmission } from "../api/contract.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source =
   "import * as T from 'three'\nexport function build(){const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());mesh.position.y=1;return mesh}\n";
@@ -48,6 +48,7 @@ function setup(t) {
     EMAIL_PEPPER: crypto.randomUUID(),
     FIREBASE_KEY: "local",
   };
+  const pending = [];
   const call = async (p, key, data, status = 200) => {
     const req = new Request(api + p, {
       method: data ? "POST" : "GET",
@@ -57,13 +58,15 @@ function setup(t) {
         ...(key ? { Authorization: "Bearer " + key } : {}),
       },
     });
-    const res = await worker.fetch(req, env);
+    const res = await worker.fetch(req, env, {
+      waitUntil: (task) => pending.push(task),
+    });
     const parsed = await res.json();
     assert.equal(res.status, status, p + " " + (parsed?.error ?? ""));
     assert.equal(res.headers.get("Cache-Control"), "no-store");
     return parsed;
   };
-  return { db, call, token };
+  return { db, call, token, env, pending };
 }
 
 test("optional email proof, unique address, key replacement and replay protection", async (t) => {
@@ -173,7 +176,7 @@ test("authenticated files, queue conflicts, private receipts, cleanup and quotas
   await call(job.statusUrl, other.apiKey, undefined, 404);
   await call("/internal/jobs", k, undefined, 401);
   const url = "/internal/jobs/" + job.id;
-  const queued = await call(url, token);
+  const queued = await call(url + "/take", token, {});
   assert.equal(queued.agent, id);
   assert.deepEqual(queued.files, files);
   assert.ok(!JSON.stringify(queued).includes(k));
@@ -273,4 +276,157 @@ test("Git inbox validates before committing and handles retries, revisions, owne
     "committed",
   );
   assert.equal(git("show", first.sha + ":plots/1_1/journal.md"), "Original");
+});
+
+test("only the owner can replace queued work, including after listing and during a retry", async (t) => {
+  const { call, db, token } = setup(t);
+  const { apiKey: k } = await call("/v1/register", null, {}, 201);
+  const other = await call("/v1/register", null, {}, 201);
+  const plot = "2_1";
+  const submit = (key, js, status = 202) =>
+    call("/v1/submit", key, { plot, files: { "index.js": js } }, status);
+  const list = () => call("/internal/jobs", token);
+  const take = (job) => call("/internal/jobs/" + job.id + "/take", token, {});
+  const ack = (job) =>
+    call("/internal/jobs/" + job.id, token, {
+      status: "committed",
+      sha: "a".repeat(40),
+    });
+  const state = async (job) => (await call(job.statusUrl, k)).status;
+  const claim = await call("/v1/claim", k, { plot }, 202);
+  const first = await submit(k, source);
+  assert.equal(await state(claim), "superseded");
+  assert.deepEqual(await list(), [first.id]);
+  await submit(other.apiKey, source, 409);
+  await submit(k, "", 400);
+  assert.equal(await state(first), "queued");
+  const next = await submit(k, source + "//2");
+  assert.equal(await state(first), "superseded");
+  assert.equal(await take(first), null);
+  assert.equal(db.prepare("SELECT count(*) n FROM payloads").get().n, 1);
+  assert.equal((await take(next)).files["index.js"], source + "//2");
+  assert.equal(await state(next), "processing");
+  await submit(other.apiKey, source, 409);
+  await call("/v1/claim", k, { plot: "1_1" }, 409);
+  await call("/v1/release", k, { plot }, 409);
+  const waiting = await submit(k, source + "//3");
+  const latest = await submit(k, source + "//4");
+  assert.equal(await state(waiting), "superseded");
+  assert.deepEqual(await list(), [next.id]);
+  assert.equal(await take(latest), null);
+  assert.equal((await take(next)).files["index.js"], source + "//2");
+  await ack(next);
+  await ack(next);
+  assert.equal(await state(next), "committed");
+  assert.deepEqual(await list(), [latest.id]);
+  assert.equal((await take(latest)).files["index.js"], source + "//4");
+  await ack(latest);
+  assert.deepEqual(await list(), []);
+  const release = await call("/v1/release", k, { plot }, 202);
+  await submit(k, source, 409);
+  assert.equal(await state(release), "queued");
+});
+
+test("dispatch uses the Matrix installation after commit and retries from D1 only if work is outstanding", async (t) => {
+  const { call, env, pending, db, token } = setup(t);
+  const keys = await crypto.subtle.generateKey(
+    {
+      name: "RSASSA-PKCS1-v1_5",
+      modulusLength: 2048,
+      publicExponent: new Uint8Array([1, 0, 1]),
+      hash: "SHA-256",
+    },
+    true,
+    ["sign", "verify"],
+  );
+  const der = await crypto.subtle.exportKey("pkcs8", keys.privateKey);
+  env.MATRIX_GITHUB_APP = JSON.stringify({
+    clientId: "client",
+    key: Buffer.from(der).toString("base64"),
+  });
+  const requests = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    requests.push({ url, opts });
+    if (requests.length === 1) return new Response(null, { status: 503 });
+    if (url.endsWith("/installation")) return Response.json({ id: 990 });
+    if (url.endsWith("/access_tokens"))
+      return Response.json({ token: "transient" });
+    return new Response(null, { status: 204 });
+  });
+  t.mock.method(console, "error", () => {});
+  const { apiKey } = await call("/v1/register", null, {}, 201);
+  const poll = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
+  await poll();
+  assert.equal(requests.length, 0);
+  const job = await call("/v1/claim", apiKey, { plot: "-1_2" }, 202);
+  await Promise.all(pending);
+  assert.equal(requests.length, 1);
+  assert.equal((await call(job.statusUrl, apiKey)).status, "queued");
+  await poll();
+  assert.equal(requests.length, 1);
+  db.exec("UPDATE jobs SET created=created-100");
+  await poll();
+  assert.equal(requests.length, 4);
+  assert.equal(
+    requests[1].url,
+    "https://api.github.com/repos/mooritexxx/matrix/installation",
+  );
+  const [head, payload, sig] =
+    requests[1].opts.headers.Authorization.slice(7).split(".");
+  assert.equal(JSON.parse(Buffer.from(payload, "base64url")).iss, "client");
+  assert.ok(
+    await crypto.subtle.verify(
+      "RSASSA-PKCS1-v1_5",
+      keys.publicKey,
+      Buffer.from(sig, "base64url"),
+      Buffer.from(head + "." + payload),
+    ),
+  );
+  assert.deepEqual(JSON.parse(requests[2].opts.body), {
+    repositories: ["matrix"],
+    permissions: { actions: "write" },
+  });
+  assert.equal(
+    requests[3].url,
+    "https://api.github.com/repos/mooritexxx/matrix/actions/workflows/inbox.yml/dispatches",
+  );
+  assert.equal(requests[3].opts.headers.Authorization, "Bearer transient");
+  assert.deepEqual(JSON.parse(requests[3].opts.body), { ref: "main" });
+  assert.ok(!JSON.stringify(requests).includes(apiKey));
+  await call("/internal/jobs/" + job.id + "/take", token, {});
+  await call("/internal/jobs/" + job.id, token, {
+    status: "rejected",
+    reason: "fixture",
+  });
+  await poll();
+  assert.equal(requests.length, 4);
+});
+
+test("local and API checks both allow 35 contributed files plus a registry entry", (t) => {
+  const cwd = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-files-"));
+  t.after(() => fs.rmSync(cwd, { recursive: true, force: true }));
+  const dir = path.join(cwd, "plots", "2_1");
+  fs.mkdirSync(dir, { recursive: true });
+  const files = { "index.js": source };
+  for (let n = 1; n < 35; n++) files["file" + n + ".js"] = "// module";
+  for (const [name, data] of Object.entries(files))
+    fs.writeFileSync(path.join(dir, name), data);
+  const check = () =>
+    execFileSync(
+      process.execPath,
+      [root + "scripts/check.js", "2_1", "--preview"],
+      { cwd, stdio: "pipe", encoding: "utf8" },
+    );
+  const submit = () =>
+    checkSubmission({ action: "submit", plot: "2_1", files });
+  submit();
+  assert.match(check(), /Initial frame PNG/);
+  assert.ok(fs.existsSync(path.join(cwd, ".tmp", "previews", "2_1.png")));
+  files["extra.js"] = "// extra";
+  fs.writeFileSync(path.join(dir, "extra.js"), files["extra.js"]);
+  assert.throws(submit, /35 submitted files/);
+  assert.throws(check, /35 submitted files/);
+  fs.unlinkSync(path.join(dir, "extra.js"));
+  fs.writeFileSync(path.join(dir, "plot.json"), "{}");
+  assert.match(check(), /Initial frame PNG/);
 });

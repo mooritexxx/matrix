@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { PNG } from "pngjs";
 import * as T from "three";
-import { filePattern as allowed } from "../api/contract.js";
+import { filePattern as allowed, maxFiles } from "../api/contract.js";
 export { allowed };
 export function readPlot(key, sha) {
   const base = "plots/" + key + "/";
@@ -30,7 +30,10 @@ export function readPlot(key, sha) {
           return fs.readFileSync(base + name);
         },
       ]);
-  if (entries.length > 36) throw Error("Maximum 36 files per plot");
+  if (entries.filter(([name]) => name !== "plot.json").length > maxFiles)
+    throw Error(
+      "Maximum " + maxFiles + " submitted files. Matrix adds plot.json.",
+    );
   for (const [name, load] of entries) {
     if (name !== "plot.json" && !allowed.test(name))
       throw Error("Unsupported file " + name);

@@ -19,11 +19,16 @@ export async function compile(source, next) {
   try {
     const scene = app.initial,
       boxes = shapes(scene);
-    validateFrame(scene.frame, boxes);
+    validateFrame(scene.frame, boxes, null, "Initial build before update()");
     if (scene.live)
       for (const t of [0, 0.05, 0.1, 1, 10]) {
         const tick = app.tick(t, 0.05);
-        validateFrame(tick.frame ?? tick, boxes, tick.positions);
+        validateFrame(
+          tick.frame ?? tick,
+          boxes,
+          tick.positions,
+          "After update at " + t + " s",
+        );
       }
     if (scene.persistent && next) {
       const state = app.advance();

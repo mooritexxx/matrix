@@ -19,7 +19,9 @@ function shape(o){
  if(!m||m.isShaderMaterial||Array.isArray(m)||o.isSkinnedMesh)throw Error('Use a single standard material per mesh')
  const tex=m.map
  if(tex&&!tex.isDataTexture)throw Error('Use DataTexture or import a PNG')
+ const owner=o.name||o.parent?.name
  return {
+ label:((owner?String(owner).slice(0,48)+' / ':'')+g.type).slice(0,84),
  instances:o.isInstancedMesh?Array.from(o.instanceMatrix.array.slice(0,o.count*16)):null,
  instanceColors:o.instanceColor?Array.from(o.instanceColor.array.slice(0,o.count*3)):null,
  texture:tex?{rgba:Array.from(tex.image.data),width:tex.image.width,height:tex.image.height,flip:!!tex.flipY,uv:Array.from(g.attributes.uv.array)}:null,

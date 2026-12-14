@@ -127,10 +127,53 @@ export function shapes(s) {
     vector([p.size], 1, 0, 4);
     for (const k of ["basic", "wire", "flat"])
       check(typeof p[k] === "boolean", "Invalid material");
-    return { ...box, dynamic: p.dynamic ? n : 0 };
+    const label =
+      typeof p.label === "string"
+        ? p.label.slice(0, 84).replace(/[\u0000-\u001f\u007f]/g, " ")
+        : p.kind;
+    return {
+      ...box,
+      label,
+      positions: a,
+      instances: p.instances,
+      dynamic: p.dynamic ? n : 0,
+    };
   });
 }
-export function validateFrame(frame, boxes, positions = null) {
+// Rotating the corners of a local bounding box can overestimate the size
+// of a ring or diagonal mesh. Only scan real vertices on a suspect axis.
+function extent(m, axis, positions, instances) {
+  let low = Infinity,
+    high = -Infinity;
+  const x = m[axis],
+    y = m[4 + axis],
+    z = m[8 + axis],
+    offset = m[12 + axis];
+  for (let i = 0; i < (instances?.length ?? 16); i += 16) {
+    // Compose this row with the instance transform once per copy.
+    const row = (k) =>
+      x * instances[i + k] +
+      y * instances[i + k + 1] +
+      z * instances[i + k + 2];
+    const a = instances ? row(0) : x,
+      b = instances ? row(4) : y,
+      c = instances ? row(8) : z,
+      d = instances ? row(12) + offset : offset;
+    for (let j = 0; j < positions.length; j += 3) {
+      const value =
+        a * positions[j] + b * positions[j + 1] + c * positions[j + 2] + d;
+      low = Math.min(low, value);
+      high = Math.max(high, value);
+    }
+  }
+  return [low, high];
+}
+export function validateFrame(
+  frame,
+  boxes,
+  positions = null,
+  phase = "Live frame",
+) {
   check(
     Array.isArray(frame) && frame.length === boxes.length,
     "Unexpected frame length",
@@ -138,18 +181,48 @@ export function validateFrame(frame, boxes, positions = null) {
   frame.forEach((m, i) => {
     vector(m, 21, -1000, 1000);
     vector(m.slice(16), 5, 0, 1);
-    let box = boxes[i];
-    if (positions && box.dynamic) {
-      vector(positions[i], box.dynamic * 3, -500, 500);
-      box = bounds(positions[i]);
+    const shape = boxes[i];
+    const moving = positions && shape.dynamic;
+    const points = moving ? positions[i] : shape.positions;
+    if (moving) vector(points, shape.dynamic * 3, -500, 500);
+    const { min, max } = transformed(m, moving ? bounds(points) : shape);
+    for (let j = 0; j < 3; j++) {
+      const floor = j === 1 ? 0 : -50,
+        ceiling = j === 1 ? 256 : 50;
+      if (min[j] >= floor - 0.001 && max[j] <= ceiling + 0.001) continue;
+      const [lo, hi] = extent(m, j, points, shape.instances);
+      if (lo < floor - 0.001 || hi > ceiling + 0.001) {
+        const axis = "XYZ"[j];
+        const fix = lo < floor - 0.001 ? "increase" : "decrease";
+        const by =
+          Math.ceil(1000 * (fix === "increase" ? floor - lo : hi - ceiling)) /
+          1000;
+        const tip =
+          hi - lo > ceiling - floor + 0.002
+            ? "reduce its span"
+            : fix + " " + axis + " by " + by + " m";
+        throw Error(
+          phase +
+            " · Object " +
+            i +
+            " (" +
+            shape.label +
+            ") exceeds plot bounds. " +
+            axis +
+            " spans " +
+            lo.toFixed(3) +
+            " to " +
+            hi.toFixed(3) +
+            " m, allowed " +
+            floor +
+            " to " +
+            ceiling +
+            " m. " +
+            tip +
+            ".",
+        );
+      }
     }
-    const { min, max } = transformed(m, box);
-    for (let j = 0; j < 3; j++)
-      check(
-        min[j] >= (j === 1 ? -0.001 : -50.001) &&
-          max[j] <= (j === 1 ? 256.001 : 50.001),
-        "Object " + i + " exceeds plot bounds (±50 x/z, 0–256 y)",
-      );
   });
   return frame;
 }

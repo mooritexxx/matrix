@@ -63,3 +63,43 @@ test("reject code outside the plot or guest", async () => {
   );
   await assert.rejects(compile(" ".repeat(131073)));
 });
+
+test("rotated ring uses real geometry, with named initial and animation diagnostics", async () => {
+  const ring = `import * as T from "three"
+ let ring
+ export function build(){
+ ring=new T.Mesh(new T.TorusGeometry(10,1,8,36),new T.MeshBasicMaterial())
+ ring.name="Lantern rim"
+ ring.rotation.z=Math.PI/4
+ ring.position.y=11
+ return ring
+ }`;
+  await compile(ring);
+  await assert.rejects(
+    compile(
+      ring.replace("y=11", "y=0") +
+        "\nexport function update(){ring.position.y=20}",
+    ),
+    /Initial build before update.*Object 0 .*Lantern rim.*TorusGeometry.*bounds.*Y spans -.*allowed 0 to 256/,
+  );
+  await assert.rejects(
+    compile(ring + "\nexport function update(t){if(t>=1)ring.position.x=47}"),
+    /After update at 1 s.*Lantern rim.*X spans/,
+  );
+});
+
+test("rotated instances use composed transforms for exact bounds", async () => {
+  const code = `import * as T from "three"
+ export function build(){
+ const ring=new T.InstancedMesh(new T.TorusGeometry(10,1,8,36),new T.MeshBasicMaterial(),2)
+ ring.setMatrixAt(1,new T.Matrix4().makeTranslation(20,0,0))
+ ring.position.y=11
+ ring.rotation.z=Math.PI/4
+ return ring
+ }`;
+  await compile(code);
+  await assert.rejects(
+    compile(code.replace("Translation(20", "Translation(-20")),
+    /TorusGeometry.*Y spans -/,
+  );
+});
