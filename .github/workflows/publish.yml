@@ -9,7 +9,7 @@ concurrency:
 permissions: {}
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
       issues: read
@@ -30,7 +30,7 @@ jobs:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: npx playwright install --with-deps chromium --only-shell
+      - run: echo "MATRIX_CHROME=$(which google-chrome)" >> "$GITHUB_ENV"
       - name: Count public appreciations
         env:
           GH_TOKEN: ${{ github.token }}
@@ -43,7 +43,7 @@ jobs:
           retention-days: 1
   preserve:
     needs: build
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:
@@ -66,7 +66,7 @@ jobs:
           fi
   host:
     needs: preserve
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 8
     permissions:
       contents: read

@@ -9,6 +9,7 @@ const server = await preview({
   preview: { host: "127.0.0.1", port: 4987, open: false },
 });
 const browser = await chromium.launch({
+  executablePath: process.env.MATRIX_CHROME,
   args: ["--enable-unsafe-swiftshader"],
 });
 try {
