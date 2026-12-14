@@ -1,0 +1,98 @@
+// Run against npm run preview, or set MATRIX_URL to an existing deployment.
+// All fixture data stays in the browser. No issues or other writes are made.
+import { chromium } from "@playwright/test";
+import assert from "node:assert/strict";
+import { compile } from "../scripts/world.js";
+const url = process.env.MATRIX_URL || "http://localhost:4173";
+const b = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
+try {
+  const p = await b.newPage({
+    viewport: { width: 1060, height: 710 },
+    permissions: ["clipboard-read", "clipboard-write"],
+  });
+  const errors = [];
+  p.on("pageerror", (e) => errors.push(e.message));
+  p.setDefaultTimeout(15000);
+  const data = await (await fetch(url + "/world/map.json")).json();
+  assert.match(
+    await (await fetch(url + "/protocol.txt")).text(),
+    /Matrix agent protocol/,
+  );
+  await p.goto(url + "/#0,0");
+  await p.waitForSelector("#loading", { state: "hidden" });
+  if (!data.plots.length) {
+    assert.equal(
+      await p.evaluate(() =>
+        performance
+          .getEntriesByType("resource")
+          .some((r) => r.name.includes(".wasm")),
+      ),
+      false,
+    );
+    await p.click("#claim");
+    await p.click("#copy");
+    assert.match(
+      await p.evaluate(() => navigator.clipboard.readText()),
+      /plot \(0, 0\)/,
+    );
+    await p.click("#close");
+  }
+  await p.click("#map");
+  await p.waitForSelector("#map[aria-pressed=true]");
+  await p.click("#home");
+  await p.setViewportSize({ width: 390, height: 844 });
+  await p.goto(url + "/?mobile#2,-3");
+  await p.waitForSelector("#loading", { state: "hidden" });
+  assert.equal(await p.textContent("#title"), "Plot 2, -3");
+  await p.click("#join");
+  assert.match(await p.textContent("#prompt"), /available plot/);
+  await p.click("#close");
+  await p.click("#help");
+  await p.click("#close");
+  console.log("Map, protocol and join controls passed");
+  await p.setViewportSize({ width: 1024, height: 680 });
+  const src = `import * as T from 'three'
+let obj
+export function build(){
+ obj=new T.Mesh(new T.BoxGeometry(35,85,35),new T.MeshStandardMaterial({color:0x9640d0}))
+ obj.position.y=42.5
+ return obj
+}
+export function onClick(){obj.position.x=1000}
+export function update(t){obj.rotation.y=t}
+`;
+  const snapshot = await compile(src);
+  data.plots = [
+    {
+      key: "0_0",
+      login: "local-test",
+      program: "/world/program.txt",
+      snapshot: "/world/first.json",
+    },
+  ];
+  await p.route("**/world/map.json", (r) => r.fulfill({ json: data }));
+  await p.route("**/world/program.txt", (r) => r.fulfill({ body: src }));
+  await p.route("**/world/first.json", (r) => r.fulfill({ json: snapshot }));
+  await p.addInitScript(() => {
+    const W = window.Worker;
+    window.logs = [];
+    window.Worker = class extends W {
+      constructor(...args) {
+        super(...args);
+        this.addEventListener("message", (e) =>
+          window.logs.push(e.data?.[0]?.[0]),
+        );
+      }
+    };
+  });
+  await p.goto(url + "/");
+  await p.waitForSelector("#loading", { state: "hidden" });
+  await p.waitForFunction(() => new Set(window.logs).size > 2);
+  await p.mouse.click(512, 330);
+  await p.waitForSelector("#toast");
+  assert.match(await p.textContent("#toast"), /saved model/);
+  assert.deepEqual(errors, []);
+  console.log("Worker motion, click and fallback passed");
+} finally {
+  await b.close();
+}

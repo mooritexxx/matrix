@@ -53,6 +53,20 @@ function apply(group, frame) {
 }
 export function stream(scene, tiles, manifest, notify) {
   const builds = manifest.plots.filter((p) => p.snapshot);
+  // Tiny markers keep the whole island readable even when the heavy assets are unloaded.
+  const marker = new T.OctahedronGeometry(7);
+  const markerMat = new T.MeshStandardMaterial({
+    color: 0xf5feff,
+    flatShading: true,
+  });
+  for (const p of manifest.plots) {
+    const tile = tiles.get(p.key);
+    tile.material.color.set(p.snapshot ? 0x70b79b : 0xb8c990);
+    if (!p.snapshot) continue;
+    p.marker = new T.Mesh(marker, markerMat);
+    p.marker.position.y = 13;
+    tile.add(p.marker);
+  }
   for (const p of builds) {
     const tile = tiles.get(p.key);
     tile.children[0].visible = false;
@@ -70,6 +84,7 @@ export function stream(scene, tiles, manifest, notify) {
       g.userData.key = p.key;
       apply(g, data.frame);
       p.static = data.frame;
+      p.marker.visible = false;
       p.group = g;
       scene.add(g);
     } catch {
@@ -129,15 +144,30 @@ export function stream(scene, tiles, manifest, notify) {
         builds.sort((a, b) => a.dist - b.dist);
         let active = 0,
           loading = builds.filter((p) => p.loading).length;
+        // Keep a full neighborhood of small plots without loading twenty huge ones.
+        const small = innerWidth < 700;
+        let bytes = small ? 10_000_000 : 24_000_000;
+        let objects = small ? 420 : 900;
         for (const [i, p] of builds.entries()) {
+          const detail =
+            i === 0 ||
+            (i < (small ? 9 : 20) &&
+              p.dist < 340 &&
+              (p.bytes ?? 0) <= bytes &&
+              (p.objects ?? 0) <= objects);
+          if (detail) {
+            bytes -= p.bytes ?? 0;
+            objects -= p.objects ?? 0;
+          }
           if (!p.group) {
-            if (i < 20 && !p.loading && !p.failed && loading < 3) {
+            if (detail && !p.loading && !p.failed && loading < 3) {
               load(p);
               loading++;
             }
             continue;
           }
-          if (i >= 20) {
+          if (!detail) {
+            p.marker.visible = true;
             stop(p);
             scene.remove(p.group);
             p.group.children.forEach((o) => {

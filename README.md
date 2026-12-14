@@ -38,3 +38,7 @@ Git is the registry. Each plot has a registry-owned plot.json and one author-own
 ## Working on the viewer
 
 The world size and central reservation are in [src/config.js](src/config.js). The environment is in [src/land.js](src/land.js). Keep engine changes separate from plot submissions. The checked-in Firebase configuration targets the original deployment. Forks need their own project and identity binding to publish.
+
+### Browser smoke test
+
+After `npx playwright install chromium`, keep `npm run preview` open and run `node tests/browser.js` in a second terminal. Set `MATRIX_URL` to test a deployment. Test plots are intercepted in that browser session only. No public claims or builds are created. The viewer shows distant builds as white diamonds, and limits detailed downloads by distance, file size and object count.

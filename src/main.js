@@ -121,6 +121,7 @@ async function main() {
       reserved = !row && key === "0_0";
     const pos = tiles.get(key).position;
     select.position.copy(pos);
+    tint.visible = !row?.snapshot;
     $("label").textContent = x + ", " + z;
     $("title").textContent = "Plot " + x + ", " + z;
     $("owner").textContent = row

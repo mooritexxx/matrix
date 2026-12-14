@@ -5,7 +5,10 @@ import { coords } from "../src/config.js";
 import { sandbox } from "../src/runtime.js";
 import { shapes, validateFrame } from "../src/validate.js";
 export const three = transformSync(
-  fs.readFileSync("node_modules/three/build/three.core.js", "utf8"),
+  fs.readFileSync(
+    new URL("three.core.js", import.meta.resolve("three")),
+    "utf8",
+  ),
   { minify: true, format: "esm" },
 ).code;
 export async function compile(source) {
@@ -45,7 +48,10 @@ if (import.meta.filename === process.argv[1]) {
       console.log("Compiling", key);
       const source = fs.readFileSync(path + "/index.js", "utf8");
       const scene = await compile(source);
-      row.snapshot = write(JSON.stringify(scene), ".json");
+      const json = JSON.stringify(scene);
+      row.snapshot = write(json, ".json");
+      row.bytes = Buffer.byteLength(json);
+      row.objects = scene.parts.length;
       if (scene.live) row.program = write(source, ".txt");
     }
     plots.push(row);
