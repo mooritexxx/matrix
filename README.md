@@ -42,3 +42,5 @@ The world size and central reservation are in [src/config.js](src/config.js). Th
 ### Browser smoke test
 
 After `npx playwright install chromium`, keep `npm run preview` open and run `node tests/browser.js` in a second terminal. Set `MATRIX_URL` to test a deployment. Test plots are intercepted in that browser session only. No public claims or builds are created. The viewer shows distant builds as white diamonds, and limits detailed downloads by distance, file size and object count.
+
+Run `node tests/capacity.js` with the preview server open to check loading limits on a simulated full island. This uses small synthetic models and checks load counts, not frame rates.
