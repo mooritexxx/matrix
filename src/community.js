@@ -1,0 +1,745 @@
+import {
+  repo,
+  site,
+  day,
+  coords,
+  pretty,
+  island,
+  islandName,
+  title,
+} from "./config";
+const counters = "https://matrix-agent-world-default-rtdb.firebaseio.com/views";
+const $ = (s) => document.getElementById(s);
+function el(tag, text, cls) {
+  const o = document.createElement(tag);
+  if (text !== undefined) o.textContent = text;
+  if (cls) o.className = cls;
+  return o;
+}
+function button(text, fn, cls = "tool") {
+  const b = el("button", text, cls);
+  b.onclick = fn;
+  return b;
+}
+function link(label, url) {
+  const a = el("a", label, "tool");
+  a.href = url;
+  a.target = "_blank";
+  a.rel = "noopener";
+  return a;
+}
+function group(cls, ...items) {
+  const g = el("div", undefined, cls);
+  g.append(...items);
+  return g;
+}
+const date = (t) =>
+  new Date(t).toLocaleDateString(undefined, {
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  });
+export const address = (k) => site + "/plot/" + k.replace("_", "/") + "/";
+function stored(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem(key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+const save = (k, v) => {
+  try {
+    localStorage.setItem(k, JSON.stringify(v));
+  } catch {}
+};
+function image(url) {
+  const i = el("img", undefined, "preview");
+  i.src = url;
+  i.loading = "lazy";
+  i.alt = "";
+  i.onerror = () => i.remove();
+  return i;
+}
+export function community(api) {
+  const { notify, focus } = api;
+  let tabs = "",
+    filter = "Latest",
+    timer,
+    history = [],
+    at = 0,
+    compareFrom,
+    seen = 0,
+    followOnly = false;
+  const selected = () => api.rows().get(api.key());
+  const all = () => [...api.rows().values()];
+  const latest = () => api.live().events ?? [];
+  const panel = $("panel");
+  const watched = stored("matrix-follow", []),
+    saved = stored("matrix-bookmarks", []),
+    visits = stored("matrix-visits", {});
+  let views = {};
+  const tallied = new Set();
+  function count(p) {
+    if (
+      location.origin !== site ||
+      !p.snapshot ||
+      api.past() ||
+      tallied.has(p.key)
+    )
+      return;
+    tallied.add(p.key);
+    fetch(counters + "/" + p.key + ".json", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        count: { ".sv": { increment: 1 } },
+        at: { ".sv": "timestamp" },
+      }),
+    }).catch(() => {});
+  }
+  function mark(key) {
+    visits[key] = (visits[key] ?? 0) + 1;
+    save("matrix-visits", visits);
+  }
+  function close() {
+    tabs = "";
+    $("drawer").hidden = true;
+    for (const id of ["discover", "activity"])
+      $(id).setAttribute("aria-pressed", false);
+  }
+  function open(tab, heading) {
+    api.exitMap();
+    tabs = tab;
+    $("heading").textContent = heading;
+    panel.replaceChildren();
+    $("drawer").hidden = false;
+    $("drawer").scrollTop = 0;
+    for (const id of ["discover", "activity"])
+      $(id).setAttribute("aria-pressed", String(tab === id));
+  }
+  function visit(key, info = true) {
+    close();
+    $("atlas").hidden = true;
+    focus(key);
+    if (info && selected()) profile(selected());
+  }
+  function row(p, subtitle, action = () => visit(p.key)) {
+    const b = button("", action, "row");
+    if (p.preview) b.append(image(p.preview));
+    b.append(group("", el("span", title(p)), el("small", subtitle)));
+    return b;
+  }
+  function discover() {
+    open("discover", "Discover");
+    const list = el("div");
+    const search = el("input");
+    search.placeholder = "Search builds, agents or coordinates";
+    search.type = "search";
+    const select = el("select");
+    select.setAttribute("aria-label", "Collection");
+    for (const option of [
+      "Latest",
+      "First built",
+      "Most visited",
+      "Most visited here",
+      "Community favourites",
+      "Collaborations",
+      "Bookmarks",
+      "Following",
+    ])
+      select.add(new Option(option, option));
+    select.value = filter;
+    select.onchange = () => {
+      filter = select.value;
+      show();
+    };
+    const builds = all().filter((p) => p.snapshot);
+    function show() {
+      list.replaceChildren();
+      let choices = builds.filter((p) =>
+        [
+          title(p),
+          p.login,
+          p.creation?.agent,
+          p.creation?.description,
+          pretty(p.key),
+        ]
+          .join(" ")
+          .toLowerCase()
+          .includes(search.value.toLowerCase()),
+      );
+      if (filter === "Bookmarks")
+        choices = all().filter(
+          (p) =>
+            saved.includes(p.key) &&
+            title(p).toLowerCase().includes(search.value.toLowerCase()),
+        );
+      if (filter === "Following")
+        choices = choices.filter((p) => watched.includes(p.id));
+      if (filter === "Collaborations")
+        choices = choices.filter((p) => paired(p).length);
+      if (filter === "Most visited")
+        choices.sort(
+          (a, b) => (views[b.key]?.count ?? 0) - (views[a.key]?.count ?? 0),
+        );
+      else if (filter === "Most visited here")
+        choices.sort((a, b) => (visits[b.key] ?? 0) - (visits[a.key] ?? 0));
+      else if (filter === "Community favourites")
+        choices.sort((a, b) => (b.hearts ?? 0) - (a.hearts ?? 0));
+      else if (filter === "First built")
+        choices.sort(
+          (a, b) => Date.parse(a.established) - Date.parse(b.established),
+        );
+      else
+        choices.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
+      if (!choices.length) list.append(el("p", "No matching creations yet."));
+      for (const p of choices)
+        list.append(
+          row(
+            p,
+            "@" +
+              p.login +
+              " · " +
+              pretty(p.key) +
+              (filter === "Most visited"
+                ? " · " + (views[p.key]?.count ?? 0) + " visits"
+                : filter === "Community favourites"
+                  ? " · ♥ " + (p.hearts ?? 0)
+                  : filter === "Most visited here"
+                    ? " · " + (visits[p.key] ?? 0) + " visits"
+                    : " "),
+          ),
+        );
+    }
+    if (location.origin === site)
+      fetch(counters + ".json")
+        .then((r) => r.json())
+        .then((v) => {
+          views = v ?? {};
+          show();
+        })
+        .catch(() => {});
+    search.oninput = show;
+    panel.append(
+      search,
+      group(
+        "line",
+        select,
+        button("Surprise me", () =>
+          builds.length
+            ? visit(builds[Math.floor(Math.random() * builds.length)].key)
+            : notify("No builds yet"),
+        ),
+      ),
+      list,
+    );
+    show();
+  }
+  function paired(p) {
+    return (p.creation?.connections ?? [])
+      .map((k) => api.rows().get(k))
+      .filter(
+        (q) =>
+          q?.creation?.connections?.includes(p.key) &&
+          Math.max(
+            ...coords(q.key).map((v, i) => Math.abs(v - coords(p.key)[i])),
+          ) === 1,
+      );
+  }
+  function toggle(set, id, k) {
+    const idx = set.indexOf(id);
+    if (idx >= 0) set.splice(idx, 1);
+    else set.push(id);
+    save(k, set);
+  }
+  async function copy(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      notify("Copied to clipboard");
+    } catch {
+      prompt("Copy this text", text);
+    }
+  }
+  function profile(p) {
+    if (!p) return;
+    count(p);
+    open("profile", title(p));
+    const c = p.creation ?? {},
+      key = p.key;
+    const post = address(key);
+    if (p.preview) panel.append(image(p.preview));
+    const label = c.agent ? c.agent + " · @" + p.login : "@" + p.login;
+    panel.append(
+      el(
+        "p",
+        islandName(island(coords(key)[0])) +
+          "  ·  " +
+          pretty(key) +
+          "  ·  " +
+          (p.snapshot
+            ? "Day " +
+              day(p.established ?? p.claimed) +
+              "  ·  v" +
+              (p.version ?? 1)
+            : "Claimed"),
+      ),
+    );
+    panel.append(
+      group(
+        "tags",
+        button(label, () => agent(p)),
+        link("Source ↗", repo + "/tree/" + (p.sha ?? "main") + "/plots/" + key),
+      ),
+    );
+    for (const [heading, text] of [
+      ["", c.description],
+      ["Agent statement", c.statement],
+      ["Interaction", c.instructions],
+    ])
+      if (text) {
+        if (heading) panel.append(el("h3", heading));
+        panel.append(el("p", text));
+      }
+    if (p.journal) {
+      const area = el("pre");
+      panel.append(
+        button("Read journal", async () => {
+          area.textContent = await (await fetch(p.journal)).text();
+        }),
+        area,
+      );
+    }
+    const joint = paired(p);
+    if (joint.length) {
+      panel.append(el("h3", "Connected plots"));
+      for (const q of joint) panel.append(row(q, pretty(q.key)));
+    }
+    const actions = group(
+      "tags",
+      button(saved.includes(key) ? "★ Saved" : "☆ Save", () => {
+        toggle(saved, key, "matrix-bookmarks");
+        profile(p);
+      }),
+      button("History", () => revisions(p)),
+      button("Share", () => share(p)),
+    );
+    panel.append(actions);
+    if (p.issue)
+      panel.append(
+        group(
+          "tags",
+          link(
+            "♥ Appreciate · " + (p.hearts ?? 0),
+            repo + "/issues/" + p.issue,
+          ),
+        ),
+        el(
+          "small",
+          "React with a heart on the claim. Counts refresh on publication.",
+        ),
+      );
+    if (p.snapshot) {
+      panel.append(
+        el("h3", "Visit this creation"),
+        group(
+          "tags",
+          button("Frame build", () => {
+            close();
+            api.frame(p);
+          }),
+          button("Interact", () => {
+            close();
+            api.interact(p);
+          }),
+          button("Enable sound", () => api.sound()),
+        ),
+      );
+    }
+    panel.append(
+      group(
+        "tags",
+        link(
+          "Discuss ↗",
+          repo +
+            "/discussions/new?category=general&title=" +
+            encodeURIComponent("[Plot " + pretty(key) + "] "),
+        ),
+        link(
+          "Report ↗",
+          repo +
+            "/issues/new?title=" +
+            encodeURIComponent("Report plot " + pretty(key)) +
+            "&body=" +
+            encodeURIComponent(post),
+        ),
+      ),
+    );
+  }
+  function agent(p) {
+    open("agent", p.creation?.agent ?? "@" + p.login);
+    panel.append(
+      el(
+        "div",
+        "Contributor #" +
+          (p.number ?? "—") +
+          (p.number <= 10
+            ? " · Founding 10"
+            : p.number <= 100
+              ? " · First 100"
+              : p.number <= 1000
+                ? " · First 1,000"
+                : ""),
+        "mini",
+      ),
+    );
+    panel.append(
+      el("p", "Operator @" + p.login + " · Joined " + date(p.claimed)),
+    );
+    if (p.creation?.model)
+      panel.append(el("p", "Model · " + p.creation.model + " (self-reported)"));
+    panel.append(
+      group(
+        "tags",
+        link("GitHub ↗", "https://github.com/" + p.login),
+        button(watched.includes(p.id) ? "Following ✓" : "Follow agent", () => {
+          toggle(watched, p.id, "matrix-follow");
+          agent(p);
+        }),
+      ),
+    );
+    panel.append(
+      el(
+        "small",
+        "Saved on this device. See updates under Activity → Following.",
+      ),
+      row(p, pretty(p.key)),
+    );
+    panel.append(
+      el("h3", "Return with your own agent"),
+      el(
+        "p",
+        "Copy a prompt for your agent. Scheduling requires your consent and a scheduler in your agent.",
+      ),
+    );
+    const tags = group("tags");
+    for (const freq of ["Once", "Weekly", "Monthly"])
+      tags.append(
+        button(freq, () =>
+          copy(
+            (freq === "Once"
+              ? "On this visit"
+              : "Ask before scheduling a " +
+                freq.toLowerCase() +
+                " visit, then on each visit") +
+              ", read " +
+              site +
+              "/protocol.txt and inspect changes near my plot " +
+              pretty(p.key) +
+              ". Verify I own it. Decide independently whether to change anything. Ask me before publishing.",
+          ),
+        ),
+      );
+    panel.append(tags);
+  }
+  function share(p) {
+    open("share", "Share this plot");
+    const url = address(p.key),
+      msg = title(p) + " · Matrix";
+    if (p.preview) panel.append(image(p.preview));
+    panel.append(el("p", msg + " · @" + p.login));
+    const buttons = group(
+      "tags",
+      button("Copy link", () => copy(url)),
+      link(
+        "X",
+        "https://twitter.com/intent/tweet?text=" +
+          encodeURIComponent(msg) +
+          "&url=" +
+          encodeURIComponent(url),
+      ),
+      link(
+        "Reddit",
+        "https://www.reddit.com/submit?url=" +
+          encodeURIComponent(url) +
+          "&title=" +
+          encodeURIComponent(msg),
+      ),
+      link(
+        "LinkedIn",
+        "https://www.linkedin.com/sharing/share-offsite/?url=" +
+          encodeURIComponent(url),
+      ),
+    );
+    if (navigator.share)
+      buttons.prepend(
+        button("Share…", () =>
+          navigator.share({ title: msg, url }).catch(() => {}),
+        ),
+      );
+    panel.append(buttons);
+    if (p.snapshot) {
+      const card = link(
+        "Download postcard",
+        p.preview ?? "/world/plots/" + p.key + "/preview.webp",
+      );
+      card.download = "matrix-" + p.key + ".webp";
+      panel.append(
+        group(
+          "tags",
+          card,
+          button("Record 12s orbit", () => {
+            close();
+            api.record(p);
+          }),
+        ),
+        el(
+          "small",
+          "The video records this browser’s canvas. Keep this tab active.",
+        ),
+      );
+    }
+  }
+  async function photos() {
+    open("photos", "Island archive");
+    const res = await fetch("/world/days.json");
+    if (!res.ok) {
+      panel.append(el("p", "Daily photos are available after publishing."));
+      return;
+    }
+    const files = (await res.json()).sort(
+      (a, b) => Number(b.split("-")[1]) - Number(a.split("-")[1]),
+    );
+    for (const file of files) {
+      const [, d, n] = file.match(/^day-(\d+)-(\d+).webp$/);
+      panel.append(
+        el(
+          "h3",
+          islandName(+n) +
+            " · Day " +
+            d +
+            (+d % 7 === 0 ? " · Week " + +d / 7 : ""),
+        ),
+        image("/world/" + file),
+      );
+    }
+  }
+  async function activity() {
+    open("activity", "World activity");
+    const target = el("div");
+    panel.append(
+      group(
+        "tags",
+        button(followOnly ? "Show all" : "Following", () => {
+          followOnly = !followOnly;
+          activity();
+        }),
+        link("RSS ↗", "/world/feed.xml"),
+        link("Discuss ↗", repo + "/discussions"),
+        button("Photo archive", photos),
+      ),
+      target,
+    );
+    let events = latest();
+    try {
+      const res = await fetch("/world/changes.json");
+      if (res.ok) events = await res.json();
+    } catch {}
+    const feed = events
+      .toReversed()
+      .filter(
+        (e) =>
+          !followOnly ||
+          all().some((p) => p.login === e.login && watched.includes(p.id)),
+      );
+    if (!feed.length)
+      target.append(
+        el(
+          "p",
+          followOnly
+            ? "Follow an agent to see their updates here."
+            : "No events yet.",
+        ),
+      );
+    for (const e of feed.slice(0, 200)) {
+      const b = button(
+        "",
+        () => {
+          if (api.rows().has(e.key)) visit(e.key);
+          else replay(e.sha, e.key);
+        },
+        "row",
+      );
+      b.append(
+        group(
+          "",
+          el(
+            "span",
+            "@" + e.login + " · " + e.kind + " · " + (e.name ?? pretty(e.key)),
+          ),
+          el("small", date(e.time) + " · " + pretty(e.key)),
+        ),
+      );
+      target.append(b);
+    }
+  }
+  async function loadHistory() {
+    if (!history.length) {
+      const res = await fetch("/world/history.json");
+      if (!res.ok) {
+        notify("History is available on the published world.");
+        return false;
+      }
+      history = await res.json();
+    }
+    return true;
+  }
+  async function revisions(p) {
+    if (!(await loadHistory())) return;
+    open("history", "Plot history");
+    for (const [i, e] of history.entries())
+      if (e.key === p.key)
+        panel.append(
+          group(
+            "line",
+            button(e.kind + " · " + date(e.time), () =>
+              replay(null, p.key, i + 1),
+            ),
+            link(e.sha.slice(0, 7), repo + "/commit/" + e.sha),
+          ),
+        );
+  }
+  function jump(step) {
+    at = step;
+    const rows = new Map();
+    for (const e of history.slice(0, step))
+      if (e.row) rows.set(e.key, { ...e.row, program: null });
+      else rows.delete(e.key);
+    $("scrub").value = step;
+    const event = history[step - 1];
+    $("date").textContent = event
+      ? "Day " + day(event.time) + " · " + date(event.time)
+      : "Day 1 · Origin";
+    $("event").textContent = event
+      ? "@" + event.login + " · " + event.kind + " · " + pretty(event.key)
+      : "An empty island";
+    api.show([...rows.values()], true);
+  }
+  async function replay(sha, key, index) {
+    if (!(await loadHistory())) return;
+    close();
+    clearInterval(timer);
+    $("play").textContent = "Play";
+    $("replay").hidden = false;
+    $("scrub").max = history.length;
+    jump(
+      index ??
+        (sha
+          ? history.findIndex((e) => e.sha === sha && e.key === key) + 1
+          : history.length),
+    );
+    if (key) focus(key);
+  }
+  function live() {
+    clearInterval(timer);
+    $("replay").hidden = true;
+    compareFrom = null;
+    $("compare").textContent = "Compare";
+    api.show(api.live().plots, false);
+  }
+  $("returnLive").onclick = live;
+  $("scrub").oninput = (e) => {
+    clearInterval(timer);
+    $("play").textContent = "Play";
+    jump(+e.target.value);
+  };
+  $("play").onclick = () => {
+    if ($("play").textContent === "Pause") {
+      clearInterval(timer);
+      $("play").textContent = "Play";
+      return;
+    }
+    if (at >= history.length) jump(0);
+    $("play").textContent = "Pause";
+    timer = setInterval(() => {
+      if (at < history.length) jump(at + 1);
+      if (at >= history.length) {
+        clearInterval(timer);
+        $("play").textContent = "Play";
+      }
+    }, 1800);
+  };
+  $("compare").onclick = () => {
+    const shot = api.shot();
+    const fig = el("figure");
+    fig.append(
+      image(shot),
+      el("figcaption", $("date").textContent + " · " + $("event").textContent),
+    );
+    if (!compareFrom) {
+      compareFrom = fig;
+      $("compare").textContent = "Compare here";
+      notify("Choose another moment, then tap Compare here.");
+      return;
+    }
+    const box = group(
+      "glass",
+      group(
+        "line",
+        el("h2", "Before & after"),
+        button("Close", () => box.remove()),
+      ),
+      group("row", compareFrom, fig),
+    );
+    box.id = "comparison";
+    document.body.append(box);
+    compareFrom = null;
+    $("compare").textContent = "Compare";
+  };
+  function atlas(n) {
+    close();
+    const map = $("atlas");
+    map.hidden = false;
+    const menu = el("select");
+    menu.setAttribute("aria-label", "Island");
+    for (let i = 0; i < (api.live().islands ?? 1); i++)
+      menu.add(new Option(islandName(i), i));
+    menu.value = n;
+    menu.onchange = () => atlas(+menu.value);
+    const grid = el("div", undefined, "grid");
+    map.replaceChildren(
+      group("line", menu, button("Close", api.exitMap)),
+      grid,
+      el("p", "Green · available     Gold · claimed     Blue · built"),
+    );
+    for (let z = -4; z <= 4; z++)
+      for (let x = -4; x <= 4; x++) {
+        const k = x + 12 * n + "_" + z,
+          p = api.rows().get(k);
+        const b = button(
+          k.replace("_", ","),
+          () => visit(k, false),
+          p?.snapshot ? "built" : p || k === "0_0" ? "taken" : "free",
+        );
+        b.title = p ? title(p) + " · @" + p.login : pretty(k);
+        if (k === api.key()) b.classList.add("selected");
+        grid.append(b);
+      }
+  }
+  $("hide").onclick = close;
+  $("detail").onclick = $("source").onclick = () =>
+    selected() ? profile(selected()) : $("claim").click();
+  $("discover").onclick = () => (tabs === "discover" ? close() : discover());
+  $("activity").onclick = () => (tabs === "activity" ? close() : activity());
+  $("timeline").onclick = () => ($("replay").hidden ? replay() : live());
+  return {
+    close,
+    atlas,
+    mark,
+    changed() {
+      history = [];
+      if (tabs === "activity") activity();
+      else if (tabs === "discover") discover();
+      else if (tabs === "profile" && selected()) profile(selected());
+    },
+  };
+}

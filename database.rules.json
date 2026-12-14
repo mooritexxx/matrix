@@ -1,0 +1,17 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "views": {
+      ".read": true,
+      "$plot": {
+        ".write": "$plot.matches(/^(-[1-4]|0|[1-9][0-9]{0,2})_(-?[1-4]|0)$/) && newData.hasChildren(['count','at']) && (!data.exists() || now >= data.child('at').val() + 5000)",
+        "count": {
+          ".validate": "newData.isNumber() && ((!data.exists() && newData.val() == 1) || (data.exists() && newData.val() == data.val()+1))"
+        },
+        "at": { ".validate": "newData.val() == now" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}

@@ -12,25 +12,60 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      issues: read
       contents: read
     steps:
       - uses: actions/checkout@v6
         with:
           ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: history
+          path: .vault
           persist-credentials: false
       - uses: actions/setup-node@v6
         with:
           node-version: 22
       - run: npm ci --ignore-scripts
       - run: npm test
-      - run: npm run build
+      - run: npx playwright install --with-deps chromium --only-shell
+      - name: Count public appreciations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate 'repos/{owner}/{repo}/issues?state=closed&labels=claimed&per_page=100' --jq '.[] | [.number, .reactions.heart] | @tsv' > .vault/hearts.tsv
+      - run: npm run release
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: site
           path: dist
           retention-days: 1
-  host:
+  preserve:
     needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: history
+          path: archive
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          name: site
+          path: site
+      - name: Keep public frames and dated island views
+        run: |
+          cp site/world/*.{txt,json,webp} archive/
+          cd archive
+          git add -- '*.txt' '*.json' '*.webp'
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m "World snapshot $GITHUB_RUN_NUMBER"
+            git push origin HEAD:history
+          fi
+  host:
+    needs: preserve
     runs-on: ubuntu-latest
     timeout-minutes: 8
     permissions:

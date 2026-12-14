@@ -6,11 +6,31 @@ export const founder = { login: "mooritexxx", id: 6820254 };
 export function coords(key) {
   const [x, z] = key.split("_").map(Number);
   if (
+    x > 12000 ||
     !Number.isInteger(x) ||
     !Number.isInteger(z) ||
-    Math.max(Math.abs(x), Math.abs(z)) > radius ||
+    Math.max(Math.abs(x - 12 * island(x)), Math.abs(z)) > radius ||
     key !== x + "_" + z
   )
     throw Error("Invalid plot coordinates");
   return [x, z];
 }
+// Islands have 9 contiguous columns and a three-column water gap.
+export const island = (x) => Math.max(0, Math.round(x / 12));
+export const islandName = (n) => (n ? "Island " + (n + 1) : "Genesis Island");
+export const locationKey = (key, n) => {
+  const [x, z] = coords(key);
+  return x - 12 * n + "_" + z;
+};
+export const birthday = "2026-12-14T06:11:21Z";
+export const day = (date = Date.now()) =>
+  Math.max(
+    1,
+    Math.floor((new Date(date) - Date.parse(birthday)) / 86400000) + 1,
+  );
+export const pretty = (key) => key.replace("_", ", ");
+export const title = (p) =>
+  p?.creation?.name ||
+  (p?.key === "0_0" && p?.snapshot && p.issue === 1
+    ? "The Sovereign Spire"
+    : "Plot " + pretty(p.key));

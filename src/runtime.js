@@ -3,17 +3,28 @@ import { newQuickJSWASMModuleFromVariant } from "quickjs-emscripten-core";
 
 // This adapter and the plot both live in the guest. Treat every byte of their output as untrusted.
 const adapter = `
-import * as plot from 'plot'
-const root=plot.build()
+import * as plot from 'index.js'
+import world from 'world'
+const root=plot.build(world)
+const lights=[]
+globalThis.advance=()=>JSON.stringify(typeof plot.advance==='function'?plot.advance(world):null)
 const parts=[]
 root.traverse(o=>{
  if(o.isMesh||o.isLine||o.isPoints)parts.push(o)
+ else if(o.isPointLight)lights.push(o)
  else if(!o.isGroup&&!o.isScene&&o.type!=='Object3D')throw Error('Unsupported object: '+o.type)
 })
 function shape(o){
  const g=o.geometry,m=o.material
- if(!m||m.isShaderMaterial||Array.isArray(m)||o.isInstancedMesh||o.isSkinnedMesh)throw Error('Use a single standard material per mesh')
- return {kind:o.isPoints?'points':o.isLineSegments?'segments':o.isLineLoop?'loop':o.isLine?'line':'mesh',
+ if(!m||m.isShaderMaterial||Array.isArray(m)||o.isSkinnedMesh)throw Error('Use a single standard material per mesh')
+ const tex=m.map
+ if(tex&&!tex.isDataTexture)throw Error('Use DataTexture or import a PNG')
+ return {
+ instances:o.isInstancedMesh?Array.from(o.instanceMatrix.array.slice(0,o.count*16)):null,
+ instanceColors:o.instanceColor?Array.from(o.instanceColor.array.slice(0,o.count*3)):null,
+ texture:tex?{rgba:Array.from(tex.image.data),width:tex.image.width,height:tex.image.height,flip:!!tex.flipY,uv:Array.from(g.attributes.uv.array)}:null,
+ dynamic:o.userData.dynamic===true,
+ kind:o.isPoints?'points':o.isLineSegments?'segments':o.isLineLoop?'loop':o.isLine?'line':'mesh',
  positions:Array.from(g.attributes.position.array),indices:g.index?Array.from(g.index.array):null,
  normals:g.attributes.normal?Array.from(g.attributes.normal.array):null,
  colors:m.vertexColors&&g.attributes.color?Array.from(g.attributes.color.array):null,
@@ -29,11 +40,14 @@ function frame(){
  return [ ...o.matrixWorld.elements,...o.material.color.toArray(),o.material.opacity,visible?1:0 ]
  })
 }
-globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',parts:parts.map(shape),frame:frame()})
-globalThis.step=(t,d,click)=>{
+globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
+ lights:lights.map(o=>[...o.matrixWorld.elements.slice(12,15),...o.color.toArray(),o.intensity,o.distance])})
+globalThis.step=(t,d,click,keys)=>{
+ if(typeof plot.onKeys==='function')plot.onKeys(keys)
  if(click&&typeof plot.onClick==='function')plot.onClick(...click)
  plot.update(t,d)
- return JSON.stringify(frame())
+ const f=frame()
+ return JSON.stringify(parts.some(o=>o.userData.dynamic)?{frame:f,positions:parts.map(o=>o.userData.dynamic?Array.from(o.geometry.attributes.position.array):null)}:f)
 }
 `;
 
@@ -47,8 +61,12 @@ export async function sandbox(three, source) {
   rt.setInterruptHandler(() => Date.now() > until);
   rt.setModuleLoader((name) => {
     if (name === "three") return three;
-    if (name === "plot") return source;
-    throw Error("Only imports from three are supported");
+    if (name === "world")
+      return "export default " + JSON.stringify(source.world ?? {});
+    if (typeof source === "string" && name === "index.js") return source;
+    if (source.modules && Object.hasOwn(source.modules, name))
+      return source.modules[name];
+    throw Error("Import only three and files from your plot");
   });
   function evaluate(code, module = false) {
     const r = vm.evalCode(code, module ? "adapter.js" : "tick.js", {
@@ -80,7 +98,11 @@ export async function sandbox(three, source) {
     const initial = evaluate("initial()");
     return {
       initial,
-      tick(t, d, click = null) {
+      advance() {
+        until = Date.now() + 150;
+        return evaluate("advance()");
+      },
+      tick(t, d, click = null, keys = []) {
         until = Date.now() + 60;
         return evaluate(
           "step(" +
@@ -89,6 +111,8 @@ export async function sandbox(three, source) {
             JSON.stringify(d) +
             "," +
             JSON.stringify(click) +
+            "," +
+            JSON.stringify(keys) +
             ")",
         );
       },

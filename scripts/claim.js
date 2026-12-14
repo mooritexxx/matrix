@@ -1,7 +1,7 @@
 // Runs from the default branch. Issue text never becomes a shell command or a file path.
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
-import { coords, founder } from "../src/config.js";
+import { coords, founder, island } from "../src/config.js";
 export function request(issue, dir = "plots") {
   const match = /^(Claim|Release) (-?\d+), ?(-?\d+)$/i.exec(issue.title.trim());
   if (!match || issue.user.type !== "User") return;
@@ -18,6 +18,13 @@ export function request(issue, dir = "plots") {
   const plots = fs
     .readdirSync(dir)
     .filter((p) => fs.existsSync(dir + "/" + p + "/plot.json"));
+  const zone = (k) => island(coords(k)[0]);
+  const last = Math.max(0, ...plots.map(zone));
+  if (
+    zone(key) >
+    last + Number(plots.filter((k) => zone(k) === last).length >= 73)
+  )
+    return "unavailable";
   const owner = (p) =>
     JSON.parse(fs.readFileSync(dir + "/" + p + "/plot.json")).id;
   const path = dir + "/" + key;

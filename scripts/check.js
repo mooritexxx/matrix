@@ -1,12 +1,15 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { coords } from "../src/config.js";
+import { allowed, metadata, readPlot, pack } from "./assets.js";
 import { compile } from "./world.js";
 
 export function validatePath(file, actor) {
-  const [, key] = /^plots\/([^/]+)\/index\.js$/.exec(file) ?? [];
-  if (!key)
-    throw Error("Only plots/X_Z/index.js may change in a plot submission");
+  const [, key, name] = /^plots\/([^/]+)\/([^/]+)$/.exec(file) ?? [];
+  if (!key || !allowed.test(name))
+    throw Error(
+      "Submit only source, supported assets, creation.json and journal.md within your own plot",
+    );
   coords(key);
   const owner = JSON.parse(fs.readFileSync("plots/" + key + "/plot.json"));
   if (owner.id !== actor)
@@ -34,25 +37,38 @@ if (process.argv[1] === import.meta.filename) {
       console.log("Engine changes require maintainer review.");
       process.exit(0);
     }
-    if (files.length !== 1) throw Error("Submit one plot at a time");
-    const file = files[0];
-    validatePath(file, pr.user.id);
-    if (!git("ls-tree", sha, "--", file).startsWith("100644 blob "))
-      throw Error("Expected a regular file");
-    await compile(git("show", sha + ":" + file));
+
+    const key = files[0].split("/")[1];
+    for (const file of files) {
+      validatePath(file, pr.user.id);
+      if (file.split("/")[1] !== key) throw Error("One plot per submission");
+    }
+    await verify(key, sha);
   } else {
     const key = process.argv[2];
     if (!key) throw Error("Usage: npm run check -- X_Z");
     coords(key);
-    const data = await compile(
-      fs.readFileSync("plots/" + key + "/index.js", "utf8"),
-    );
-    console.log(
-      "Validated",
-      key,
-      data.parts.length,
-      "objects",
-      data.live ? "live" : "static",
-    );
+    await verify(key);
   }
+}
+async function verify(key, sha) {
+  const files = readPlot(key, sha);
+  metadata(files);
+  const data = await compile(
+    pack(files, { day: 1, state: null, neighbours: {} }),
+    () => {},
+  );
+  console.log(
+    key,
+    data.live ? "live" : "static",
+    data.parts.length + "/384 objects",
+    data.parts.reduce(
+      (n, p) =>
+        n +
+        Math.max(p.positions.length / 3, p.indices?.length ?? 0) *
+          (p.instances?.length / 16 || 1),
+      0,
+    ) + "/600000 vertices or indices",
+    JSON.stringify(data).length + "/8000000 serialized characters",
+  );
 }

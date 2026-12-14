@@ -1,4 +1,15 @@
 import "./style.css";
+import "./evolution.css";
+import { community } from "./community";
+import { title, day, island, islandName, locationKey, pretty } from "./config";
+import {
+  ArrowRight,
+  Compass,
+  Footprints,
+  LayoutGrid,
+  History,
+  Activity,
+} from "lucide";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
@@ -20,6 +31,12 @@ import { stream } from "./stream";
 const $ = (s) => document.getElementById(s);
 createIcons({
   icons: {
+    ArrowRight,
+    Compass,
+    Footprints,
+    LayoutGrid,
+    History,
+    Activity,
     Bot,
     ArrowUpRight,
     LandPlot,
@@ -65,17 +82,92 @@ async function main() {
     controls.target.set(0, 0, 0);
     camera.position
       .set(198, 164, 302)
-      .multiplyScalar(innerWidth < 720 ? 1.18 : 1);
+      .multiplyScalar(innerWidth < 980 ? 1.21 : 1.11);
   };
   home();
-  const manifest = await (
+  let manifest = await (
     await fetch("/world/map.json", { cache: "no-store" })
   ).json();
-  const claimed = new Map(manifest.plots.map((row) => [row.key, row]));
-  const plots = stream(scene, tiles, manifest, notify);
-  const n = manifest.plots.filter((p) => p.snapshot).length;
-  $("count").textContent = n + " build" + (n === 1 ? "" : "s");
-  $("total").textContent = tiles.size + " plots";
+  let claimed,
+    plots,
+    zone = 0,
+    reader,
+    historic = false,
+    data = manifest.plots;
+  const capture = new URLSearchParams(location.search).has("capture");
+  let welcome =
+    !capture &&
+    !location.hash &&
+    !location.pathname.startsWith("/plot/") &&
+    !new URLSearchParams(location.search).has("mobile");
+  try {
+    welcome = welcome && !localStorage.getItem("entered");
+  } catch {}
+  let walking = false,
+    yaw = 0,
+    pitch = 0,
+    move = 0,
+    interacting = false,
+    recording = false;
+  let audio;
+  function sound() {
+    audio ??= new AudioContext();
+    audio.resume();
+    notify("Click sounds enabled for this visit");
+  }
+  function note(hz) {
+    if (!audio || !Number.isFinite(hz) || hz < 80 || hz > 1200) return;
+    const tone = audio.createOscillator(),
+      gain = audio.createGain();
+    tone.frequency.value = hz;
+    gain.gain.setValueAtTime(0.045, audio.currentTime);
+    gain.gain.exponentialRampToValueAtTime(0.0001, audio.currentTime + 0.37);
+    tone.connect(gain).connect(audio.destination);
+    tone.start();
+    tone.stop(audio.currentTime + 0.38);
+  }
+  function populate(rows, past) {
+    historic = past;
+    data = rows;
+    claimed = new Map(rows.map((p) => [p.key, p]));
+    plots?.dispose();
+    const visible = rows
+      .filter((p) => island(coords(p.key)[0]) === zone)
+      .map((p) => ({
+        ...p,
+        key: locationKey(p.key, zone),
+        program: capture || past ? null : p.program,
+      }));
+    plots = stream(scene, tiles, { ...manifest, plots: visible }, notify, note);
+    const n = rows.filter((p) => p.snapshot).length;
+    const capacity = (manifest.islands ?? 1) * tiles.size;
+    const available = capacity - rows.length - Number(!claimed.has("0_0"));
+    $("count").textContent = past
+      ? "Replay"
+      : "Day " + String(day()).padStart(3, "0");
+    $("total").textContent =
+      n + " build" + (n === 1 ? "" : "s") + " · " + available + " free";
+    $("introStats").replaceChildren();
+    for (const [value, name] of [
+      [day(), "Day"],
+      [new Set(rows.map((p) => p.id)).size, "Contributors"],
+      [n, "Builds"],
+      [available, "Open plots"],
+    ]) {
+      const block = document.createElement("div");
+      const b = document.createElement("b");
+      b.textContent = value;
+      const label = document.createElement("small");
+      label.textContent = value === 1 ? name.replace(/s$/, "") : name;
+      block.append(b, label);
+      $("introStats").append(block);
+    }
+  }
+  populate(data, false);
+  const globalKey = (local) => {
+    const [x, z] = coords(local);
+    return x + 12 * zone + "_" + z;
+  };
   const select = new T.Group();
   scene.add(select);
   function box(x, z, w, h, y, hex, opacity = 1) {
@@ -115,30 +207,39 @@ async function main() {
     destination,
     overview = false;
   function choose(key, focus = true) {
+    if (overview) setOverview(false);
+    if (current !== key) {
+      interacting = false;
+      plots.keyboard([]);
+      reader?.close();
+    }
     current = key;
+    const next = island(coords(key)[0]);
+    if (next !== zone) {
+      zone = next;
+      populate(data, historic);
+    }
     const [x, z] = coords(key);
     const row = claimed.get(key),
       reserved = !row && key === "0_0";
-    const pos = tiles.get(key).position;
+    const pos = tiles.get(locationKey(key, zone)).position;
     select.position.copy(pos);
     tint.visible = !row?.snapshot;
     $("label").textContent = x + ", " + z;
     $("title").textContent = "Plot " + x + ", " + z;
+    if (row?.snapshot) $("title").textContent = title(row);
     $("owner").textContent = row
-      ? (row.snapshot ? "Built by " : "Claimed by ") + "@" + row.login
+      ? (row.snapshot ? pretty(key) + " · " : "Claimed by ") + "@" + row.login
       : reserved
         ? "Reserved for @" + founder.login
         : "Available · 100 × 100 m";
     $("source").hidden = !row;
-    $("claim").hidden = !!row;
-    $("source").href = repo + "/tree/main/plots/" + key;
+    $("claim").hidden = !!row || historic;
+    $("detail").disabled = historic && !row;
     history.replaceState(null, "", "#" + x + "," + z);
     if (focus) {
-      destination = pos.clone();
-      if (overview) {
-        setOverview(false);
-        home();
-      }
+      if (!historic && row?.snapshot) reader?.mark(key);
+      if (!walking) destination = pos.clone();
     }
   }
   function invite(key) {
@@ -185,31 +286,235 @@ async function main() {
     $("invite").hidden = true;
     $("modal").showModal();
   };
+
+  function modes() {
+    $("map").setAttribute("aria-pressed", String(overview));
+    $("walk").setAttribute("aria-pressed", String(walking));
+    $("explore").setAttribute("aria-pressed", String(!walking && !overview));
+    $("move").hidden = !walking;
+    controls.enabled = !(walking || welcome || overview || recording);
+    select.visible = !walking && !welcome && !capture && !recording;
+  }
   function setOverview(b) {
     overview = b;
-    $("map").setAttribute("aria-pressed", String(b));
+    $("atlas").hidden = !b;
+    if (b) reader.atlas(zone);
+    modes();
+  }
+  function explore() {
+    setOverview(false);
+    if (walking) {
+      walking = false;
+      camera.near = 1;
+      resize();
+      home();
+      choose(current);
+    }
+    modes();
   }
   $("home").onclick = () => {
-    setOverview(false);
+    explore();
+    reader.close();
     home();
     choose("0_0");
   };
+  $("explore").onclick = explore;
   $("map").onclick = () => {
-    if (overview) {
-      home();
-      choose(current);
-    } else {
-      destination = null;
-      controls.target.set(0, 0, 0);
-      camera.position.set(
-        0.001,
-        Math.min(3200, 1300 / Math.min(1, camera.aspect)),
-        0.1,
-      );
-      setOverview(true);
-    }
+    if (walking) explore();
+    setOverview(!overview);
   };
+  $("walk").onclick = () => {
+    if (walking) {
+      explore();
+      return;
+    }
+    setOverview(false);
+    reader.close();
+    destination = null;
+    walking = true;
+    camera.position.copy(select.position);
+    camera.position.y = 1.75;
+    camera.position.z += 44;
+    yaw = 0;
+    pitch = 0.16;
+    move = 0;
+    camera.near = 0.12;
+    resize();
+    modes();
+    notify("Drag to look. Use WASD or the arrows to walk.");
+  };
+  for (const [id, v] of [
+    ["forward", 1],
+    ["backward", -1],
+  ]) {
+    $(id).onpointerdown = (e) => {
+      e.target.setPointerCapture(e.pointerId);
+      move = v;
+    };
+    $(id).onlostpointercapture = () => (move = 0);
+  }
+  function overviewCamera(point, height, angle = 32, dist = 210) {
+    controls.target.copy(point);
+    controls.target.y = height;
+    const a = (angle * Math.PI) / 180;
+    camera.position
+      .set(Math.sin(a) * dist, height + dist * 0.19, Math.cos(a) * dist)
+      .add(point);
+    camera.lookAt(controls.target);
+  }
+  function frame(row) {
+    explore();
+    choose(row.key, false);
+    destination = null;
+    const g = plots
+      .objects()
+      .find((g) => g.userData.key === locationKey(row.key, zone));
+    const bb = g ? new T.Box3().setFromObject(g) : null;
+    const height = bb?.getCenter(new T.Vector3()).y ?? 58;
+
+    const span = bb?.getSize(new T.Vector3()) ?? new T.Vector3(100, 150, 100);
+    overviewCamera(
+      select.position,
+      height,
+      row.creation?.angle ?? 32,
+      Math.max(
+        110,
+        span.y * 1.6,
+        (Math.hypot(span.x, span.z) * 1.48) / camera.aspect,
+      ),
+    );
+  }
+  function welcomeMode(value) {
+    welcome = value;
+    document.body.classList.toggle("welcome", value);
+    $("intro").hidden = $("skip").hidden = !value;
+    const feature = claimed.get("0_0");
+    $("feature").hidden = !feature?.snapshot;
+    if (feature?.snapshot) {
+      const name = document.createElement("span");
+      name.textContent = title(feature);
+      const sub = document.createElement("small");
+      sub.textContent = "@" + feature.login + "   ·   Plot 0, 0";
+      name.append(sub);
+      $("feature").replaceChildren(name, "↗");
+    }
+    if (!value) {
+      try {
+        localStorage.setItem("entered", "1");
+      } catch {}
+      home();
+      choose("0_0");
+    } else {
+      reader.close();
+      choose("0_0", false);
+    }
+    modes();
+    resize();
+  }
+  $("enter").onclick = $("skip").onclick = () => welcomeMode(false);
+  $("feature").onclick = () => {
+    welcomeMode(false);
+    $("detail").click();
+  };
+  $("send").onclick = () => invite(null);
+  $("about").onclick = () => {
+    $("modal").close();
+    explore();
+    if (historic) $("returnLive").click();
+    welcomeMode(true);
+  };
+  function shot() {
+    renderer.render(scene, camera);
+    return canvas.toDataURL("image/webp", 0.9);
+  }
+  async function record(row) {
+    if (!window.MediaRecorder || !canvas.captureStream)
+      return notify("This browser cannot record. Try Chrome.");
+    if (recording) return;
+    frame(row);
+    const media = canvas.captureStream(30);
+    const recorder = new MediaRecorder(media);
+    const parts = [];
+    recorder.ondataavailable = (e) => parts.push(e.data);
+    recorder.onstop = () => {
+      media.getTracks().forEach((track) => track.stop());
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(
+        new Blob(parts, { type: recorder.mimeType }),
+      );
+      a.download =
+        "matrix-" +
+        row.key +
+        (recorder.mimeType.includes("mp4") ? ".mp4" : ".webm");
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      recording = false;
+      modes();
+    };
+    recorder.start();
+    const start = performance.now(),
+      offset = camera.position.clone().sub(controls.target);
+    recording = true;
+    modes();
+    notify("Recording 12 seconds…");
+    function orbit() {
+      const t = Math.min((performance.now() - start) / 12000, 1);
+      camera.position
+        .copy(offset)
+        .applyAxisAngle(T.Object3D.DEFAULT_UP, t * 2 * Math.PI)
+        .add(controls.target);
+      camera.lookAt(controls.target);
+      if (t < 1) requestAnimationFrame(orbit);
+      else recorder.stop();
+    }
+    orbit();
+  }
+  reader = community({
+    sound,
+    past: () => historic,
+    key: () => current,
+    live: () => manifest,
+    rows: () => claimed,
+    notify,
+    focus: (key) => {
+      explore();
+      choose(key);
+    },
+    frame,
+    shot,
+    record,
+    exitMap: () => setOverview(false),
+    interact: (row) => {
+      frame(row);
+      interacting = true;
+      notify("Arrow keys and Space control the plot. Escape to exit.");
+    },
+    show: (rows, past) => {
+      explore();
+      populate(rows, past);
+      choose(current, false);
+    },
+  });
+  if (!capture)
+    setInterval(async () => {
+      if (document.hidden || recording) return;
+      try {
+        const next = await (
+          await fetch("/world/map.json", { cache: "no-store" })
+        ).json();
+        if (JSON.stringify(next) === JSON.stringify(manifest)) return;
+        manifest = next;
+        if (!historic) {
+          populate(next.plots, false);
+          choose(current, false);
+          modes();
+        }
+        reader.changed();
+        notify("The world has changed. Open Activity for details.");
+      } catch {}
+    }, 60000);
   function zoom(k) {
+    explore();
     camera.position.sub(controls.target).multiplyScalar(k).add(controls.target);
     setOverview(false);
   }
@@ -227,14 +532,23 @@ async function main() {
     );
     return ray.intersectObjects(objects, false)[0];
   }
-  let down;
+  let down, lastPointer;
   canvas.onpointerdown = (e) => {
     destination = null;
-    down = [e.clientX, e.clientY];
+    down = lastPointer = [e.clientX, e.clientY];
   };
   canvas.onpointermove = (e) => {
+    if (walking && lastPointer && e.buttons) {
+      yaw -= (e.clientX - lastPointer[0]) * 0.005;
+      pitch = T.MathUtils.clamp(
+        pitch - (e.clientY - lastPointer[1]) * 0.005,
+        -1.45,
+        1.45,
+      );
+      lastPointer = [e.clientX, e.clientY];
+    }
     const o = !e.buttons && e.pointerType === "mouse" && hit(e, feet)?.object;
-    hover.visible = !!o && o.userData.key !== current;
+    hover.visible = !walking && !!o && globalKey(o.userData.key) !== current;
     if (hover.visible) {
       hover.position.copy(o.position);
       hover.position.y = 0.5;
@@ -253,16 +567,31 @@ async function main() {
     );
     if (h) {
       const key = h.object.parent.userData.key;
-      choose(key);
+      choose(globalKey(key));
       plots.click(key, h.point);
     } else {
       const tile = hit(e, feet)?.object;
-      if (tile) choose(tile.userData.key);
+      if (tile) choose(globalKey(tile.userData.key));
     }
     hover.visible = false;
   };
   const held = new Set();
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) held.clear();
+  });
   window.onkeydown = (e) => {
+    if (e.key === "Escape") {
+      reader.close();
+      interacting = false;
+      plots.keyboard([]);
+      explore();
+    }
+    if (e.target.matches("input, select, textarea")) return;
+    if (
+      interacting &&
+      ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)
+    )
+      e.preventDefault();
     if (!$("modal").open && !e.metaKey && !e.ctrlKey)
       held.add(e.key.toLowerCase());
   };
@@ -273,8 +602,15 @@ async function main() {
     camera.setViewOffset(
       innerWidth,
       innerHeight,
-      0,
-      -0.095 * innerHeight,
+      welcome && innerWidth > 740 ? -0.205 * innerWidth : 0,
+      innerHeight *
+        (welcome
+          ? innerWidth <= 740
+            ? 0.208
+            : 0
+          : walking || capture || recording
+            ? 0
+            : -0.095),
       innerWidth,
       innerHeight,
     );
@@ -283,8 +619,64 @@ async function main() {
   }
   resize();
   addEventListener("resize", resize);
-  const key = location.hash.slice(1).replace(",", "_");
-  choose(tiles.has(key) ? key : "0_0");
+  const route = location.pathname.match(/^\/plot\/(-?\d+)\/(-?\d+)/);
+  const key =
+    location.hash.slice(1).replace(",", "_") ||
+    (route ? route.slice(1).join("_") : "0_0");
+  try {
+    coords(key);
+    choose(key);
+  } catch {
+    choose("0_0");
+  }
+  if (welcome) welcomeMode(true);
+  else if (route && claimed.has(key)) $("detail").click();
+  modes();
+  let fixed = false;
+  if (capture)
+    window.capturePlot = async (key, angle, revision) => {
+      if (revision) populate([revision], true);
+      const n = island(coords(key)[0]);
+      if (n !== zone) {
+        zone = n;
+        populate(data, false);
+      }
+      const local = locationKey(key, n),
+        point = tiles.get(local).position;
+      fixed = true;
+      destination = null;
+      controls.target.copy(point);
+      if (angle === null) {
+        populate(manifest.plots, false);
+        const expected = manifest.plots.filter(
+          (p) => p.snapshot && island(coords(p.key)[0]) === n,
+        ).length;
+        for (
+          let i = 0;
+          i < 100 && plots.objects().length < Math.min(3, expected);
+          i++
+        )
+          await new Promise((r) => setTimeout(r, 100));
+
+        scene.fog.density = 0;
+        camera.position.set(0, 1170, 0.01);
+        camera.lookAt(0, 0, 0);
+        controls.target.set(0, 0, 0);
+      } else {
+        scene.fog.density = 0.00065;
+        for (
+          let i = 0;
+          i < 150 && !plots.objects().some((g) => g.userData.key === local);
+          i++
+        )
+          await new Promise((r) => setTimeout(r, 100));
+        if (!plots.objects().some((g) => g.userData.key === local))
+          throw Error("Missing frame " + key);
+        frame(claimed.get(key));
+        controls.update();
+      }
+      return shot();
+    };
   const prev = new T.Vector3(),
     p = new T.Vector3();
   let last = 0;
@@ -294,29 +686,66 @@ async function main() {
     const delta = Math.min((now - last) * 0.001, 0.075);
     last = now;
     controls.maxDistance = overview ? 3400 : 1550;
-    prev.copy(controls.target);
-    if (destination) {
-      controls.target.lerp(destination, 1 - Math.exp(-delta * 7));
-      if (controls.target.distanceTo(destination) < 0.1) destination = null;
+    if (fixed) {
+      plots.update(now, controls.target, camera.position);
+      update(now * 0.001, camera);
+      return;
     }
-    if (!$("modal").open) {
+    if (welcome) {
+      const a = window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? 32
+        : 32 + now * 0.0014;
+      overviewCamera(
+        select.position,
+        78,
+        a,
+        innerWidth <= 740
+          ? Math.max(515, 155 / camera.aspect)
+          : Math.max(263, 320 / camera.aspect),
+      );
+    } else if (walking) {
+      const drive = Number(held.has("s")) - Number(held.has("w")) - move;
       p.set(
         Number(held.has("d")) - Number(held.has("a")),
         0,
-        Number(held.has("s")) - Number(held.has("w")),
-      );
-      if (p.lengthSq()) {
-        destination = null;
-        p.applyAxisAngle(T.Object3D.DEFAULT_UP, controls.getAzimuthalAngle());
-        controls.target.addScaledVector(
-          p.normalize(),
-          delta * controls.getDistance() * 0.7,
-        );
+        drive,
+      ).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+      camera.position
+        .addScaledVector(p.normalize(), delta * (held.has("shift") ? 42 : 13))
+        .clampScalar(-448, 448);
+      camera.rotation.set(pitch, yaw, 0, "YXZ");
+      controls.target.set(camera.position.x, 0, camera.position.z);
+    } else if (!recording) {
+      prev.copy(controls.target);
+      if (destination) {
+        controls.target.lerp(destination, 1 - Math.exp(-delta * 7));
+        if (controls.target.distanceTo(destination) < 0.1) destination = null;
       }
+      if (!$("modal").open) {
+        p.set(
+          Number(held.has("d")) - Number(held.has("a")),
+          0,
+          Number(held.has("s")) - Number(held.has("w")),
+        );
+        if (p.lengthSq()) {
+          destination = null;
+          p.applyAxisAngle(T.Object3D.DEFAULT_UP, controls.getAzimuthalAngle());
+          controls.target.addScaledVector(
+            p.normalize(),
+            delta * controls.getDistance() * 0.7,
+          );
+        }
+      }
+      controls.target.clampScalar(-radius * size, radius * size);
+      camera.position.add(controls.target).sub(prev);
+      controls.update();
     }
-    controls.target.clampScalar(-radius * size, radius * size);
-    camera.position.add(controls.target).sub(prev);
-    controls.update();
+    if (interacting)
+      plots.keyboard(
+        [...held].filter((k) =>
+          ["arrowup", "arrowdown", "arrowleft", "arrowright", " "].includes(k),
+        ),
+      );
     update(now * 0.001, camera);
     plots.update(now, controls.target, camera.position);
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
@@ -324,6 +753,8 @@ async function main() {
     p.copy(select.position).project(camera);
     const pin = $("pin");
     pin.hidden =
+      walking ||
+      recording ||
       p.z > 1 ||
       p.z < -1 ||
       !!claimed.get(current)?.snapshot ||

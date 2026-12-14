@@ -1,11 +1,14 @@
 name: Land registry
 on:
+  schedule:
+    - cron: "23 7 * * *"
   issues:
     types: [opened]
 permissions:
   issues: write
   contents: write
   actions: write
+  pull-requests: read
 jobs:
   claim:
     if: startsWith(github.event.issue.title, 'Claim ') || startsWith(github.event.issue.title, 'Release ')
@@ -19,5 +22,19 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/claim.js
+        env:
+          GH_TOKEN: ${{ github.token }}
+  daily:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node scripts/expire.js
         env:
           GH_TOKEN: ${{ github.token }}

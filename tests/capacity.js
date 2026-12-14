@@ -40,7 +40,7 @@ try {
       loads++;
       return r.fulfill({ json: snapshot });
     });
-    await page.goto(url);
+    await page.goto(url + "/#0,0");
     await page.waitForSelector("#loading", { state: "hidden" });
     // Loading happens in waves of three and software rendering can be slow.
     const deadline = Date.now() + 45000;

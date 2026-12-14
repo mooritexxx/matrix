@@ -10,9 +10,12 @@ self.onmessage = async ({ data }) => {
           return r.text();
         }),
       );
-      app = await sandbox(core, source);
+      app = await sandbox(
+        core,
+        data.program.endsWith(".json") ? JSON.parse(source) : source,
+      );
       postMessage(app.initial.frame);
-    } else postMessage(app.tick(data.t, data.d, data.click));
+    } else postMessage(app.tick(data.t, data.d, data.click, data.keys));
   } catch {
     postMessage(null);
   }

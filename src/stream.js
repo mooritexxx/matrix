@@ -11,6 +11,15 @@ function renderPart(p) {
   else if (p.kind === "mesh") g.computeVertexNormals();
   if (p.colors) attr("color", p.colors);
   const opts = { vertexColors: !!p.colors };
+  if (p.texture) {
+    const { rgba, width, height, flip, uv } = p.texture;
+    const map = new T.DataTexture(new Uint8Array(rgba), width, height);
+    map.flipY = flip;
+    map.colorSpace = T.SRGBColorSpace;
+    map.needsUpdate = true;
+    g.setAttribute("uv", new T.Float32BufferAttribute(uv, 2));
+    opts.map = map;
+  }
   let obj;
   if (p.kind === "mesh") {
     Object.assign(opts, { wireframe: p.wire, side: T.DoubleSide });
@@ -23,7 +32,15 @@ function renderPart(p) {
           flatShading: p.flat,
           emissive: new T.Color(...p.emissive),
         });
-    obj = new T.Mesh(g, m);
+    if (p.instances) {
+      obj = new T.InstancedMesh(g, m, p.instances.length / 16);
+      obj.instanceMatrix.array.set(p.instances);
+      if (p.instanceColors)
+        obj.instanceColor = new T.InstancedBufferAttribute(
+          new Float32Array(p.instanceColors),
+          3,
+        );
+    } else obj = new T.Mesh(g, m);
     obj.receiveShadow = true;
   } else if (p.kind === "points")
     obj = new T.Points(g, new T.PointsMaterial({ ...opts, size: p.size }));
@@ -36,9 +53,16 @@ function renderPart(p) {
   obj.matrixAutoUpdate = false;
   return obj;
 }
-function apply(group, frame) {
+function apply(group, frame, positions) {
   group.children.forEach((o, i) => {
     const m = frame[i];
+    if (positions?.[i] && o.userData.dynamic) {
+      const g = o.geometry;
+      g.attributes.position.array.set(positions[i]);
+      g.attributes.position.needsUpdate = true;
+      g.computeBoundingSphere();
+      if (o.isMesh) g.computeVertexNormals();
+    }
     o.matrix.fromArray(m);
     o.matrixWorldNeedsUpdate = true;
     o.material.color.fromArray(m, 16);
@@ -51,7 +75,15 @@ function apply(group, frame) {
     o.visible = !!m[20];
   });
 }
-export function stream(scene, tiles, manifest, notify) {
+export function stream(scene, tiles, manifest, notify, note = () => {}) {
+  let disposed = false,
+    keys = [];
+  const original = new Map();
+  const lights = Array.from(
+    { length: 2 },
+    () => new T.PointLight(0xffffff, 0, 1),
+  );
+  scene.add(...lights);
   const builds = manifest.plots.filter((p) => p.snapshot);
   // Tiny markers keep the whole island readable even when the heavy assets are unloaded.
   const marker = new T.OctahedronGeometry(7);
@@ -61,6 +93,7 @@ export function stream(scene, tiles, manifest, notify) {
   });
   for (const p of manifest.plots) {
     const tile = tiles.get(p.key);
+    original.set(tile, tile.material.color.clone());
     tile.material.color.set(p.snapshot ? 0x70b79b : 0xb8c990);
     if (!p.snapshot) continue;
     p.marker = new T.Mesh(marker, markerMat);
@@ -76,10 +109,20 @@ export function stream(scene, tiles, manifest, notify) {
     p.loading = true;
     try {
       const data = await (await fetch(p.snapshot)).json();
+      if (disposed) return;
       p.boxes = shapes(data);
+      p.lights = data.lights ?? [];
+      p.hz = data.clickTone;
+      p.positions = data.parts.map((part) =>
+        part.dynamic ? part.positions : null,
+      );
       validateFrame(data.frame, p.boxes);
       const g = new T.Group();
-      for (const part of data.parts) g.add(renderPart(part));
+      for (const part of data.parts) {
+        const o = renderPart(part);
+        o.userData.dynamic = part.dynamic;
+        g.add(o);
+      }
       g.position.copy(p.point);
       g.userData.key = p.key;
       apply(g, data.frame);
@@ -99,7 +142,7 @@ export function stream(scene, tiles, manifest, notify) {
     p.worker = null;
     p.busy = false;
     clearTimeout(p.timer);
-    if (p.group) apply(p.group, p.static);
+    if (p.group) apply(p.group, p.static, p.positions);
     if (failed) {
       p.paused = true;
       notify("Live program paused. Showing the saved model.");
@@ -117,7 +160,11 @@ export function stream(scene, tiles, manifest, notify) {
       if (worker !== p.worker) return;
       clearTimeout(p.timer);
       try {
-        apply(p.group, validateFrame(data, p.boxes));
+        apply(
+          p.group,
+          validateFrame(data.frame ?? data, p.boxes, data.positions),
+          data.positions,
+        );
         p.busy = false;
       } catch {
         stop(p, true);
@@ -130,11 +177,38 @@ export function stream(scene, tiles, manifest, notify) {
       program: p.program,
     });
   }
+  function remove(p) {
+    scene.remove(p.group);
+    for (const o of p.group.children) {
+      o.geometry.dispose();
+      o.material.map?.dispose();
+      o.material.dispose();
+      o.dispose?.();
+    }
+    p.group = null;
+  }
   let last = -1000;
   return {
+    keyboard: (values) => (keys = values),
+    dispose() {
+      disposed = true;
+      scene.remove(...lights);
+      for (const [tile, c] of original) {
+        tile.material.color.copy(c);
+        tile.children[0].visible = true;
+      }
+      for (const p of builds) {
+        stop(p);
+        p.marker.removeFromParent();
+        if (p.group) remove(p);
+      }
+      marker.dispose();
+      markerMat.dispose();
+    },
     objects: () => builds.map((p) => p.group).filter(Boolean),
     click(key, point) {
       const p = builds.find((p) => p.key === key);
+      if (p?.group) note(p.hz);
       if (p?.worker) p.click = point.clone().sub(p.point).toArray();
     },
     update(now, target, eye) {
@@ -142,6 +216,17 @@ export function stream(scene, tiles, manifest, notify) {
         last = now;
         for (const p of builds) p.dist = p.point.distanceTo(target);
         builds.sort((a, b) => a.dist - b.dist);
+        lights.forEach((light, i) => {
+          const focus = builds[0],
+            l = focus?.group && focus.lights[i];
+          light.intensity = 0;
+          if (l && focus.dist < 100) {
+            light.position.fromArray(l).add(focus.point);
+            light.color.fromArray(l, 3);
+            light.intensity = l[6];
+            light.distance = l[7];
+          }
+        });
         let active = 0,
           loading = builds.filter((p) => p.loading).length;
         // Keep a full neighborhood of small plots without loading twenty huge ones.
@@ -169,12 +254,7 @@ export function stream(scene, tiles, manifest, notify) {
           if (!detail) {
             p.marker.visible = true;
             stop(p);
-            scene.remove(p.group);
-            p.group.children.forEach((o) => {
-              o.geometry.dispose();
-              o.material.dispose();
-            });
-            p.group = null;
+            remove(p);
             continue;
           }
           const run =
@@ -196,6 +276,7 @@ export function stream(scene, tiles, manifest, notify) {
             t: (now - p.start) / 1000,
             d: Math.min(0.15, (now - p.last) / 1000),
             click: p.click ?? null,
+            keys: p === builds[0] ? keys : [],
           });
           p.click = null;
           p.last = now;

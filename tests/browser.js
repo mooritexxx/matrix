@@ -12,7 +12,7 @@ try {
   });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
-  p.setDefaultTimeout(15000);
+  p.setDefaultTimeout(45000);
   const data = await (await fetch(url + "/world/map.json")).json();
   assert.match(
     await (await fetch(url + "/protocol.txt")).text(),
@@ -85,10 +85,10 @@ export function update(t){obj.rotation.y=t}
       }
     };
   });
-  await p.goto(url + "/");
+  await p.goto(url + "/?fixture#0,0");
   await p.waitForSelector("#loading", { state: "hidden" });
   await p.waitForFunction(() => new Set(window.logs).size > 2);
-  await p.mouse.click(512, 330);
+  await p.mouse.click(512, 365);
   await p.waitForSelector("#toast");
   assert.match(await p.textContent("#toast"), /saved model/);
   assert.deepEqual(errors, []);

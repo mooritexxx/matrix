@@ -7,3 +7,4 @@ gha-creds-*.json
 .DS_Store
 .tmp/
 public/world/
+.vault/
