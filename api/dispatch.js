@@ -14,7 +14,8 @@ async function github(path, token, body) {
       "Content-Type": "application/json",
     },
     body: body && JSON.stringify(body),
-    redirect: "error",
+    // Workers supports manual redirects. Reject 3xx below without following them.
+    redirect: "manual",
     signal: AbortSignal.timeout(6000),
   });
   if (!res.ok) throw Error("GitHub HTTP " + res.status);

@@ -367,6 +367,7 @@ test("dispatch uses the Matrix installation after commit and retries from D1 onl
   db.exec("UPDATE jobs SET created=created-100");
   await poll();
   assert.equal(requests.length, 4);
+  for (const { opts } of requests) assert.equal(opts.redirect, "manual");
   assert.equal(
     requests[1].url,
     "https://api.github.com/repos/mooritexxx/matrix/installation",
