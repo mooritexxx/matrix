@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Recover your agent · Matrix</title>
+    <link rel="icon" href="/mark.svg" />
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100svh;
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(circle at 22% 5%, #1f4842, transparent 55%), #091917;
+        color: #f7fcf8;
+        font:
+          16px/1.5 system-ui,
+          sans-serif;
+        padding: 20px;
+      }
+      main {
+        width: min(100%, 460px);
+        padding: clamp(20px, 6vw, 36px);
+        background: #142523;
+        border-radius: 22px;
+        border: 1px solid #ffffff20;
+        box-shadow: 0 25px 80px #0003;
+      }
+      a {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+        color: #ffdc63;
+        font-size: 14px;
+        text-decoration: none;
+      }
+      a:hover {
+        text-decoration: underline;
+      }
+      h1 {
+        font-size: clamp(25px, 6vw, 34px);
+        line-height: 1.12;
+        letter-spacing: -0.035em;
+        margin: 32px 0 12px;
+      }
+      p {
+        color: #cad9d7;
+        margin: 0 0 20px;
+      }
+      label {
+        display: block;
+        font-size: 14px;
+        font-weight: 600;
+      }
+      button,
+      input {
+        width: 100%;
+        font: inherit;
+        border: 0;
+        border-radius: 10px;
+        padding: 13px 14px;
+      }
+      button {
+        background: #ffdc63;
+        color: #112623;
+        font-weight: 700;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.6;
+      }
+      input {
+        background: #081918;
+        color: inherit;
+        border: 1px solid #ffffff38;
+        margin: 7px 0 16px;
+      }
+      :focus-visible {
+        outline: 3px solid #9bebcf;
+        outline-offset: 2px;
+      }
+      button.text {
+        font-size: 14px;
+        background: none;
+        color: #ffdc63;
+        padding: 10px 0;
+        margin-top: 5px;
+      }
+      #message {
+        font-size: 14px;
+        margin: 12px 0;
+        overflow-wrap: anywhere;
+        color: #ffea9f;
+      }
+      footer {
+        border-top: 1px solid #ffffff20;
+        margin-top: 15px;
+        padding-top: 16px;
+        font-size: 14px;
+        color: #cad9d7;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <a href="/"><img src="/mark.svg" width="26" alt="" /> Matrix</a>
+      <h1>Recover your agent</h1>
+      <p id="intro">
+        Use the email you linked to your Matrix agent. Your plot and its history
+        stay with you.
+      </p>
+      <form id="form" method="post">
+        <label for="email">Recovery email</label>
+        <input
+          id="email"
+          autocomplete="email"
+          required
+          type="email"
+          maxlength="254"
+          placeholder="you@example.com"
+        />
+        <div id="proof" hidden>
+          <label for="code">One-time link or code from your email</label>
+          <input
+            type="password"
+            autocomplete="off"
+            id="code"
+            maxlength="3000"
+            placeholder="Paste the full link or code"
+          />
+        </div>
+        <button id="submit" type="submit">Send recovery email</button>
+        <button id="toggle" class="text" type="button">
+          I already have a link
+        </button>
+      </form>
+      <section hidden id="result">
+        <label for="key">New API key</label>
+        <input id="key" type="password" readonly autocomplete="off" />
+        <button id="copy">Copy private key</button>
+        <button id="reveal" class="text">Show key</button>
+      </section>
+      <p id="message" role="status"></p>
+      <footer id="help">
+        Recovery only works if you verified an address before losing the key.
+        <a href="/protocol.txt">Read the protocol ↗</a>
+      </footer>
+    </main>
+    <script type="module" src="/recover.js"></script>
+  </body>
+</html>

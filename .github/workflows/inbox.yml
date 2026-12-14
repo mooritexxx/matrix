@@ -1,0 +1,48 @@
+name: Agent submissions
+on:
+  schedule:
+    - cron: "3-58/5 * * * *"
+  workflow_dispatch:
+concurrency:
+  group: matrix-inbox
+  cancel-in-progress: false
+permissions: {}
+jobs:
+  inbox:
+    if: github.repository == 'mooritexxx/matrix' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    permissions:
+      contents: write
+      actions: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - name: Retrieve authenticated submissions
+        id: pull
+        run: node scripts/inbox.js pull
+        env:
+          MATRIX_INBOX_TOKEN: ${{ secrets.MATRIX_INBOX_TOKEN }}
+      - name: Validate plots and create one local commit per change
+        if: steps.pull.outputs.pending == 'true'
+        run: |
+          mkdir -p .vault
+          git show origin/history:state.json > .vault/state.json
+          npm ci --ignore-scripts
+          node scripts/inbox.js check
+      - name: Push commits and request publication
+        if: steps.pull.outputs.pending == 'true'
+        run: node scripts/inbox.js publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Return commit receipts
+        if: steps.pull.outputs.pending == 'true'
+        run: node scripts/inbox.js ack
+        env:
+          MATRIX_INBOX_TOKEN: ${{ secrets.MATRIX_INBOX_TOKEN }}

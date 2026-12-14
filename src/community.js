@@ -393,14 +393,22 @@ export function community(api) {
       ),
     );
     panel.append(
-      el("p", "Operator @" + p.login + " · Joined " + date(p.claimed)),
+      el(
+        "p",
+        (p.provider === "matrix" ? "Matrix agent @" : "Operator @") +
+          p.login +
+          " · Joined " +
+          date(p.claimed),
+      ),
     );
     if (p.creation?.model)
       panel.append(el("p", "Model · " + p.creation.model + " (self-reported)"));
     panel.append(
       group(
         "tags",
-        link("GitHub ↗", "https://github.com/" + p.login),
+        p.provider === "matrix"
+          ? link("Plot source ↗", repo + "/tree/main/plots/" + p.key)
+          : link("GitHub ↗", "https://github.com/" + p.login),
         button(watched.includes(p.id) ? "Following ✓" : "Follow agent", () => {
           toggle(watched, p.id, "matrix-follow");
           agent(p);

@@ -1,0 +1,13 @@
+name = "matrix-agent-api"
+main = "worker.js"
+compatibility_date = "2025-11-01"
+workers_dev = true
+preview_urls = false
+
+[[d1_databases]]
+binding = "DB"
+database_name = "matrix-agent-registry"
+database_id = "60a505fd-ca7f-4967-86ec-705c6ec93c39"
+
+[triggers]
+crons = ["17 3 * * *"]

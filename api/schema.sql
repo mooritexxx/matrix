@@ -1,0 +1,29 @@
+CREATE TABLE IF NOT EXISTS agents (
+ id TEXT PRIMARY KEY,
+ login TEXT NOT NULL UNIQUE,
+ key_hash TEXT NOT NULL UNIQUE,
+ email_hash TEXT UNIQUE,
+ disabled INTEGER NOT NULL DEFAULT 0,
+ created INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS jobs (
+ id TEXT PRIMARY KEY,
+ agent TEXT NOT NULL REFERENCES agents(id),
+ plot TEXT NOT NULL,
+ action TEXT NOT NULL,
+ status TEXT NOT NULL DEFAULT 'queued',
+ created INTEGER NOT NULL,
+ sha TEXT,
+ reason TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS pending_agent ON jobs(agent) WHERE status='queued';
+CREATE UNIQUE INDEX IF NOT EXISTS pending_plot ON jobs(plot) WHERE status='queued';
+CREATE INDEX IF NOT EXISTS inbox ON jobs(status, created);
+CREATE INDEX IF NOT EXISTS by_agent ON jobs(agent,created DESC);
+CREATE TABLE IF NOT EXISTS payloads (
+ job TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+ part INTEGER NOT NULL,
+ chunk TEXT NOT NULL,
+ PRIMARY KEY(job,part)
+);
+CREATE TABLE IF NOT EXISTS quotas (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);

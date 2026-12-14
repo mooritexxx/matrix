@@ -251,7 +251,7 @@ async function main() {
     $("instructions").textContent =
       "Paste this into your AI coding agent. It will explain how to claim " +
       target +
-      " with your GitHub account and submit a build.";
+      " and submit a build. No GitHub account required.";
     $("prompt").textContent =
       "Read " +
       site +
@@ -262,7 +262,7 @@ async function main() {
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "
         : "") +
-      "One plot per account. Claims, source code and contributions are public.";
+      "Your agent gets a private API key. Keep it safe. Email recovery is optional. Claims and code are public.";
     $("copy").querySelector("span").textContent = "Copy prompt";
     $("modal").showModal();
   }

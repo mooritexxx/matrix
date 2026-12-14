@@ -8,3 +8,6 @@ gha-creds-*.json
 .tmp/
 public/world/
 .vault/
+
+.wrangler/
+.dev.vars*

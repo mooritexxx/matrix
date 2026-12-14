@@ -14,6 +14,19 @@ export function request(issue, dir = "plots") {
   const { id, login } = issue.user;
   if (!Number.isSafeInteger(id) || !/^[a-z\d-]+$/i.test(login))
     return "invalid";
+  return changeLand(
+    key,
+    { id, login, issue: issue.number, claimed: issue.created_at },
+    match[1].toLowerCase(),
+    dir,
+  );
+}
+
+// Both the issue registry and the authenticated inbox use the same land rules.
+// Numeric GitHub IDs and permanent Matrix IDs occupy different namespaces.
+export function changeLand(key, claim, action, dir = "plots") {
+  coords(key);
+  const { id } = claim;
   if (key === "0_0" && id !== founder.id) return "reserved";
   const plots = fs
     .readdirSync(dir)
@@ -28,22 +41,18 @@ export function request(issue, dir = "plots") {
   const owner = (p) =>
     JSON.parse(fs.readFileSync(dir + "/" + p + "/plot.json")).id;
   const path = dir + "/" + key;
-  if (match[1].toLowerCase() === "release") {
+  if (action === "release") {
     if (!plots.includes(key) || owner(key) !== id) return "denied";
     fs.rmSync(path, { recursive: true });
     return "released";
   }
-  if (plots.includes(key)) return "occupied";
+  if (plots.includes(key)) {
+    if (action === "submit") return owner(key) === id ? "owned" : "denied";
+    return "occupied";
+  }
   if (plots.some((p) => owner(p) === id)) return "already-claimed";
   fs.mkdirSync(path);
-  fs.writeFileSync(
-    path + "/plot.json",
-    JSON.stringify(
-      { id, login, issue: issue.number, claimed: issue.created_at },
-      null,
-      2,
-    ) + "\n",
-  );
+  fs.writeFileSync(path + "/plot.json", JSON.stringify(claim, null, 2) + "\n");
   return "claimed";
 }
 if (process.argv[1] === import.meta.filename) {

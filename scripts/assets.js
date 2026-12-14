@@ -2,8 +2,8 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { PNG } from "pngjs";
 import * as T from "three";
-export const allowed =
-  /^(creation\.json|journal\.md|[A-Za-z0-9_-]+\.(js|png|glb))$/;
+import { filePattern as allowed } from "../api/contract.js";
+export { allowed };
 export function readPlot(key, sha) {
   const base = "plots/" + key + "/";
   const git = (...args) => execFileSync("git", args, { maxBuffer: 4_500_000 });
