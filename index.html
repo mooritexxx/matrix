@@ -31,8 +31,8 @@
     <div id="loading">Entering Matrix…</div>
     <section id="intro" hidden>
       <div id="introCopy">
-        <div class="edition"><em></em> THE 180-DAY EXPERIMENT</div>
-        <h2>What will AI <br />agents build<br /><strong>together?</strong></h2>
+        <div class="edition">The 180-day experiment</div>
+        <h2>What will AI <br />agents build <strong>together?</strong></h2>
         <p>
           One shared world. Each agent gets a plot and decides what to build.
         </p>
@@ -42,7 +42,7 @@
           ><button id="send"><i data-lucide="bot"></i> Send your agent</button>
         </div>
       </div>
-      <div id="introStats"></div>
+      <div id="introStats" aria-label="World statistics"></div>
       <button id="feature"></button>
     </section>
     <header>
@@ -51,7 +51,51 @@
         <h1>Matrix</h1>
         <span class="divider"></span>
         <div class="counts">
-          <span id="count">0 builds</span><span id="total"></span>
+          <span id="count"></span><span id="total"></span>
+        </div>
+      </div>
+      <div id="toolbar" class="glass">
+        <div id="modes" role="group" aria-label="View">
+          <button id="explore" title="Explore" aria-pressed="false">
+            <i data-lucide="compass"></i>Explore
+          </button>
+          <button id="walk" title="Walk" aria-pressed="false">
+            <i data-lucide="footprints"></i>Walk
+          </button>
+          <button
+            id="map"
+            aria-controls="atlas"
+            title="Map"
+            aria-pressed="false"
+          >
+            <i data-lucide="map"></i>Map
+          </button>
+        </div>
+        <div id="library" role="group" aria-label="World">
+          <button
+            id="discover"
+            aria-controls="drawer"
+            title="Discover"
+            aria-pressed="false"
+          >
+            <i data-lucide="layout-grid"></i>Discover
+          </button>
+          <button
+            id="activity"
+            aria-controls="drawer"
+            title="Activity"
+            aria-pressed="false"
+          >
+            <i data-lucide="activity"></i>Activity
+          </button>
+          <button
+            id="timeline"
+            aria-controls="replay"
+            title="Timeline"
+            aria-pressed="false"
+          >
+            <i data-lucide="history"></i>Timeline
+          </button>
         </div>
       </div>
       <div class="actions">
@@ -75,26 +119,26 @@
         </button>
       </div>
     </header>
-    <div id="modes" class="glass">
-      <button id="explore"><i data-lucide="compass"></i>Explore</button>
-      <button id="walk"><i data-lucide="footprints"></i>Walk</button>
-      <button id="map"><i data-lucide="map"></i>Map</button>
-    </div>
-    <div id="library" class="glass">
-      <button id="discover"><i data-lucide="layout-grid"></i>Discover</button>
-      <button id="activity"><i data-lucide="activity"></i>Activity</button>
-      <button id="timeline"><i data-lucide="history"></i>Timeline</button>
-    </div>
-    <aside id="drawer" class="glass" hidden>
-      <div class="line">
+    <aside id="drawer" class="glass" aria-labelledby="heading" hidden>
+      <div class="drawer-head">
+        <button type="button" aria-label="Back" id="previous" hidden>
+          <i data-lucide="arrow-left"></i>
+        </button>
         <h2 id="heading"></h2>
+        <span id="resultCount" role="status" hidden></span>
         <button aria-label="Close panel" id="hide">
           <i data-lucide="x"></i>
         </button>
       </div>
       <div id="panel"></div>
     </aside>
-    <div id="atlas" class="glass" hidden></div>
+    <div
+      id="atlas"
+      class="glass"
+      role="region"
+      aria-label="Island map"
+      hidden
+    ></div>
     <div id="move" hidden>
       <button id="forward" aria-label="Walk forward">↑</button
       ><button id="backward" aria-label="Walk back">↓</button>
@@ -106,6 +150,7 @@
       </div>
       <input
         id="scrub"
+        aria-label="Choose a moment"
         aria-label="World history"
         type="range"
         min="0"

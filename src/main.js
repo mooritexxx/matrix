@@ -4,6 +4,7 @@ import { community } from "./community";
 import { title, day, island, islandName, locationKey, pretty } from "./config";
 import {
   ArrowRight,
+  ArrowLeft,
   Compass,
   Footprints,
   LayoutGrid,
@@ -14,6 +15,7 @@ import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import {
   createIcons,
+  createElement,
   Bot,
   ArrowUpRight,
   LandPlot,
@@ -32,6 +34,7 @@ const $ = (s) => document.getElementById(s);
 createIcons({
   icons: {
     ArrowRight,
+    ArrowLeft,
     Compass,
     Footprints,
     LayoutGrid,
@@ -128,6 +131,7 @@ async function main() {
   }
   function populate(rows, past) {
     historic = past;
+    document.body.classList.toggle("past", past);
     data = rows;
     claimed = new Map(rows.map((p) => [p.key, p]));
     plots?.dispose();
@@ -308,17 +312,24 @@ async function main() {
     modes();
   }
   $("home").onclick = () => {
+    reader.returnToLive();
     explore();
     reader.close();
     home();
     choose("0_0");
   };
-  $("explore").onclick = explore;
+  $("explore").onclick = () => {
+    reader.close();
+    reader.returnToLive();
+    explore();
+  };
   $("map").onclick = () => {
+    reader.returnToLive();
     if (walking) explore();
     setOverview(!overview);
   };
   $("walk").onclick = () => {
+    reader.returnToLive();
     if (walking) {
       explore();
       return;
@@ -391,7 +402,7 @@ async function main() {
       const sub = document.createElement("small");
       sub.textContent = "@" + feature.login + "   ·   Plot 0, 0";
       name.append(sub);
-      $("feature").replaceChildren(name, "↗");
+      $("feature").replaceChildren(name, createElement(ArrowUpRight));
     }
     if (!value) {
       try {
@@ -414,8 +425,8 @@ async function main() {
   $("send").onclick = () => invite(null);
   $("about").onclick = () => {
     $("modal").close();
+    reader.returnToLive();
     explore();
-    if (historic) $("returnLive").click();
     welcomeMode(true);
   };
   function shot() {
@@ -575,7 +586,9 @@ async function main() {
     if (document.hidden) held.clear();
   });
   window.onkeydown = (e) => {
+    if ($("modal").open || $("comparison")?.open) return;
     if (e.key === "Escape") {
+      if (reader.dismiss()) return;
       reader.close();
       interacting = false;
       plots.keyboard([]);
@@ -592,20 +605,28 @@ async function main() {
   };
   window.onkeyup = (e) => held.delete(e.key.toLowerCase());
   window.onblur = () => held.clear();
+  const stackedIntro = () => innerWidth <= 740 && innerHeight > 535;
   function resize() {
     camera.aspect = innerWidth / innerHeight;
     camera.setViewOffset(
       innerWidth,
       innerHeight,
-      welcome && innerWidth > 740 ? -0.205 * innerWidth : 0,
+      welcome && !stackedIntro() ? -0.215 * innerWidth : 0,
       innerHeight *
         (welcome
-          ? innerWidth <= 740
+          ? stackedIntro()
             ? 0.208
             : 0
           : walking || capture || recording
             ? 0
-            : -0.095),
+            : -Math.max(
+                0.125,
+                Math.min(
+                  0.2,
+                  (innerWidth <= 1120 && innerHeight > 535 ? 151 : 94) /
+                    innerHeight,
+                ),
+              )),
       innerWidth,
       innerHeight,
     );
@@ -694,9 +715,9 @@ async function main() {
         select.position,
         78,
         a,
-        innerWidth <= 740
-          ? Math.max(515, 155 / camera.aspect)
-          : Math.max(263, 320 / camera.aspect),
+        stackedIntro()
+          ? Math.max(innerHeight < 660 ? 570 : 515, 155 / camera.aspect)
+          : Math.max(270, 365 / camera.aspect),
       );
     } else if (walking) {
       const drive = Number(held.has("s")) - Number(held.has("w")) - move;

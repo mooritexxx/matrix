@@ -10,7 +10,7 @@
   color: #f8fff9;
   --gold: #ffdc63;
   --dark: #142524;
-  --pad: clamp(14px, 2.4vw, 32px);
+  --pad: clamp(12px, 1.8vw, 26px);
 }
 body {
   margin: 0;
@@ -69,7 +69,7 @@ header > *,
 .glass,
 #label,
 #toast {
-  background: rgba(16, 33, 32, 0.93);
+  background: rgba(11, 30, 31, 0.92);
   box-shadow:
     0 6px 24px #102f372e,
     inset 0 1px #ffffff16;
@@ -89,8 +89,8 @@ a,
   align-items: center;
 }
 .brand {
-  padding: 12px 20px 12px 15px;
-  gap: 11px;
+  padding: 9px 15px 9px 13px;
+  gap: 9px;
 }
 h1,
 h2 {
@@ -100,7 +100,7 @@ h2 {
   line-height: 1.18;
 }
 h1 {
-  font-size: 28px;
+  font-size: 25px;
 }
 .divider {
   width: 1px;
@@ -111,7 +111,7 @@ h1 {
 .counts {
   display: grid;
   gap: 3px;
-  font-size: 12px;
+  font-size: 11px;
   font-weight: 600;
 }
 #total {
@@ -140,7 +140,17 @@ button[aria-pressed="true"] {
 }
 button:focus-visible,
 a:focus-visible {
-  outline: 3px solid white;
+  outline: 2px solid var(--gold);
+  outline-offset: 2px;
+}
+button:disabled {
+  cursor: default;
+}
+svg {
+  flex-shrink: 0;
+}
+.accent:focus-visible {
+  outline-color: white;
 }
 button {
   padding: 0;
@@ -164,30 +174,31 @@ a svg {
 }
 .actions > * {
   border-radius: 14px;
-  padding: 0 18px;
-  height: 50px;
+  padding: 0 15px;
+  height: 46px;
 }
 .github:hover {
   background: #263d39;
 }
 .plot {
-  padding: 14px;
-  gap: 14px;
+  padding: 11px;
+  gap: 12px;
 }
 .tile-icon {
-  width: 46px;
-  height: 46px;
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
   justify-content: center;
   background: #ffdd6d19;
   color: var(--gold);
   border-radius: 12px;
 }
 .details {
-  min-width: 108px;
+  min-width: 0;
   margin-right: 8px;
 }
 .details h2 {
-  font-size: 21px;
+  font-size: 19px;
   letter-spacing: -0.03em;
 }
 .details p {
@@ -201,6 +212,7 @@ a svg {
 #claim,
 #source,
 #copy {
+  flex-shrink: 0;
   height: 42px;
   padding: 0 15px;
   border-radius: 10px;
@@ -346,7 +358,7 @@ nav .divider {
 [hidden] {
   display: none !important;
 }
-@media (max-width: 720px) {
+@media (max-width: 740px) {
   .brand {
     padding: 10px 12px;
     gap: 6px;
@@ -354,13 +366,14 @@ nav .divider {
   }
   .brand img {
     width: 24px;
+    height: auto;
   }
   h1 {
     font-size: 21px;
   }
   .actions > * {
     height: 44px;
-    padding: 0 12px;
+    padding: 0 10px;
     gap: 6px;
     font-size: 13px;
   }
@@ -429,7 +442,7 @@ nav .divider {
     column-gap: 12px;
   }
   .tile-icon,
-  .actions .github {
+  body:not(.welcome) .actions .github {
     display: none;
   }
 }

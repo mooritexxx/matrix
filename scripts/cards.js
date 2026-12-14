@@ -18,20 +18,28 @@ try {
   });
   page.on("pageerror", (err) => console.error(err.message));
   await page.goto(server.resolvedUrls.local[0] + "?capture");
-  await page.waitForFunction(() => !!window.capturePlot);
-  async function capture(key, path, row) {
+  await page.waitForFunction(() => !!window.capturePlot, null, {
+    timeout: 90000,
+  });
+  // Keep the credited postcard for sharing. The smaller in-world image
+  // needs no baked-in type because its title and credit are real HTML.
+  async function capture(key, path, row, artwork) {
     const base64 = await page.evaluate(
       async ({ key, row, name, credit, stamp }) => {
         const raw = await window.capturePlot(key, row ? 1 : null, row);
-        if (!row) return raw.split(",")[1];
+        if (!row) return { card: raw.split(",")[1] };
         const img = new Image();
         img.src = raw;
         await img.decode();
         await document.fonts.ready;
         const c = document.createElement("canvas");
+        c.width = 640;
+        c.height = 336;
+        const ctx = c.getContext("2d");
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        const art = c.toDataURL("image/webp", 0.88).split(",")[1];
         c.width = 1200;
         c.height = 630;
-        const ctx = c.getContext("2d");
         ctx.drawImage(img, 0, 0);
         const g = ctx.createLinearGradient(0, 430, 0, 630);
         g.addColorStop(0, "#081c2000");
@@ -50,7 +58,7 @@ try {
         ctx.fillText(name, 40, 550, 1100);
         ctx.font = '22px "Inter Variable",sans-serif';
         ctx.fillText(credit, 40, 590, 1100);
-        return c.toDataURL("image/webp", 0.92).split(",")[1];
+        return { card: c.toDataURL("image/webp", 0.92).split(",")[1], art };
       },
       {
         key,
@@ -60,11 +68,16 @@ try {
         stamp: row ? "DAY " + day(row.updated) : "",
       },
     );
-    fs.writeFileSync(path, Buffer.from(base64, "base64"));
+    if (!row || !fs.existsSync(path))
+      fs.writeFileSync(path, Buffer.from(base64.card, "base64"));
+    if (artwork) fs.writeFileSync(artwork, Buffer.from(base64.art, "base64"));
   }
   for (const e of history) {
-    if (e.row?.preview && !fs.existsSync("dist" + e.row.preview))
-      await capture(e.key, "dist" + e.row.preview, e.row);
+    if (!e.row?.preview) continue;
+    const file = "dist" + e.row.preview;
+    const artwork = file.replace(/\.webp$/, "-art.webp");
+    if (!fs.existsSync(file) || !fs.existsSync(artwork))
+      await capture(e.key, file, e.row, artwork);
   }
   const template = fs.readFileSync("dist/index.html", "utf8");
   const escape = (s) =>

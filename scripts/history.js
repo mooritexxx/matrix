@@ -28,7 +28,7 @@ export async function publish(core, { dir, render, write }) {
   const files = fs.existsSync(".vault") ? fs.readdirSync(".vault") : [];
   for (const name of files)
     if (
-      /^(?:[0-9a-f]{24}\.(json|txt)|[0-9a-f]{40}_-?\d+_-?\d+\.webp|day-\d+-\d+\.webp|first\.json)$/.test(
+      /^(?:[0-9a-f]{24}\.(json|txt)|[0-9a-f]{40}_-?\d+_-?\d+(?:-art)?\.webp|day-\d+-\d+\.webp|first\.json)$/.test(
         name,
       )
     )

@@ -1,4 +1,22 @@
 import {
+  createElement,
+  Search,
+  Images,
+  Users,
+  ChevronDown,
+  ChevronRight,
+  Shuffle,
+  Box,
+  MapPin,
+  Bookmark,
+  BookmarkCheck,
+  Share2,
+  History,
+  Blocks,
+  LandPlot,
+  CircleDot,
+} from "lucide";
+import {
   repo,
   site,
   day,
@@ -52,14 +70,37 @@ const save = (k, v) => {
     localStorage.setItem(k, JSON.stringify(v));
   } catch {}
 };
-function image(url) {
-  const i = el("img", undefined, "preview");
+function icon(shape) {
+  const svg = createElement(shape);
+  svg.setAttribute("aria-hidden", "true");
+  return svg;
+}
+function withIcon(control, shape) {
+  control.prepend(icon(shape));
+  return control;
+}
+function image(url, cls = "preview", fallback) {
+  const i = el("img", undefined, cls);
   i.src = url;
   i.loading = "lazy";
   i.alt = "";
-  i.onerror = () => i.remove();
+  i.onerror = () => {
+    if (fallback) {
+      i.src = fallback;
+      fallback = null;
+    } else i.remove();
+  };
   return i;
 }
+function artwork(p, cls) {
+  // Share cards have embedded titles. Use the clean render for in-world views.
+  const url = p.preview.replace(
+    /(\/[a-f0-9]{40}_-?\d+_-?\d+)\.webp$/,
+    "$1-art.webp",
+  );
+  return image(url, cls, url === p.preview ? undefined : p.preview);
+}
+
 export function community(api) {
   const { notify, focus } = api;
   let tabs = "",
@@ -68,8 +109,10 @@ export function community(api) {
     history = [],
     at = 0,
     compareFrom,
-    seen = 0,
-    followOnly = false;
+    followOnly = false,
+    navigation = 0,
+    query = "",
+    backToList = null;
   const selected = () => api.rows().get(api.key());
   const all = () => [...api.rows().values()];
   const latest = () => api.live().events ?? [];
@@ -102,39 +145,76 @@ export function community(api) {
     save("matrix-visits", visits);
   }
   function close() {
+    navigation++;
     tabs = "";
+    backToList = null;
     $("drawer").hidden = true;
     for (const id of ["discover", "activity"])
       $(id).setAttribute("aria-pressed", false);
   }
-  function open(tab, heading) {
+  function open(tab, heading, back = null) {
+    navigation++;
     api.exitMap();
     tabs = tab;
+    if (!$("replay").hidden) {
+      clearInterval(timer);
+      $("play").textContent = "Play";
+    }
+    $("drawer").dataset.tab = tab;
+    $("previous").hidden = !back;
+    $("previous").onclick = back;
+    $("resultCount").hidden = true;
     $("heading").textContent = heading;
     panel.replaceChildren();
     $("drawer").hidden = false;
-    $("drawer").scrollTop = 0;
+    panel.scrollTop = 0;
     for (const id of ["discover", "activity"])
       $(id).setAttribute("aria-pressed", String(tab === id));
   }
   function visit(key, info = true) {
+    const origin = tabs;
+    const offset = panel.scrollTop;
     close();
     $("atlas").hidden = true;
     focus(key);
-    if (info && selected()) profile(selected());
+    if (info && selected()) {
+      if (origin === "discover" || origin === "activity") {
+        backToList = async () => {
+          if (origin === "discover") discover();
+          else await activity();
+          if (tabs === origin) panel.scrollTop = offset;
+        };
+      }
+      profile(selected());
+    }
   }
-  function row(p, subtitle, action = () => visit(p.key)) {
-    const b = button("", action, "row");
-    if (p.preview) b.append(image(p.preview));
-    b.append(group("", el("span", title(p)), el("small", subtitle)));
+  function row(p, subtitle) {
+    const b = button("", () => visit(p.key), "row build-row");
+    const thumb = el("span", undefined, "thumb");
+    thumb.append(icon(Box));
+    if (p.preview) thumb.append(artwork(p, "thumbnail"));
+    const name = el("strong", title(p));
+    name.title = title(p);
+    const text = el("span", undefined, "row-text");
+    const credit = el("small", "@" + p.login);
+    credit.title = credit.textContent;
+    const meta = el(
+      "small",
+      pretty(p.key) + (subtitle ? " · " + subtitle : ""),
+      "place",
+    );
+    text.append(name, credit, withIcon(meta, MapPin));
+    b.append(thumb, text, icon(ChevronRight));
     return b;
   }
   function discover() {
     open("discover", "Discover");
-    const list = el("div");
+    const list = el("div", undefined, "build-list");
     const search = el("input");
-    search.placeholder = "Search builds, agents or coordinates";
+    search.placeholder = "Search builds, agents or plots";
     search.type = "search";
+    search.setAttribute("aria-label", "Search builds, agents or coordinates");
+    search.value = query;
     const select = el("select");
     select.setAttribute("aria-label", "Collection");
     for (const option of [
@@ -153,27 +233,37 @@ export function community(api) {
       filter = select.value;
       show();
     };
+    let choices = [];
+    const shuffle = withIcon(
+      button("Surprise me", () => {
+        if (choices.length)
+          list.children[Math.floor(Math.random() * choices.length)].click();
+      }),
+      Shuffle,
+    );
     const builds = all().filter((p) => p.snapshot);
     function show() {
       list.replaceChildren();
-      let choices = builds.filter((p) =>
+      const term = query
+        .trim()
+        .toLowerCase()
+        .replace(/^@/, "")
+        .replace(/\s*,\s*/g, ",");
+      choices = builds.filter((p) =>
         [
           title(p),
           p.login,
           p.creation?.agent,
           p.creation?.description,
-          pretty(p.key),
+          p.key,
+          p.key.replace("_", ","),
         ]
           .join(" ")
           .toLowerCase()
-          .includes(search.value.toLowerCase()),
+          .includes(term),
       );
       if (filter === "Bookmarks")
-        choices = all().filter(
-          (p) =>
-            saved.includes(p.key) &&
-            title(p).toLowerCase().includes(search.value.toLowerCase()),
-        );
+        choices = choices.filter((p) => saved.includes(p.key));
       if (filter === "Following")
         choices = choices.filter((p) => watched.includes(p.id));
       if (filter === "Collaborations")
@@ -192,44 +282,63 @@ export function community(api) {
         );
       else
         choices.sort((a, b) => Date.parse(b.updated) - Date.parse(a.updated));
-      if (!choices.length) list.append(el("p", "No matching creations yet."));
-      for (const p of choices)
-        list.append(
-          row(
-            p,
-            "@" +
-              p.login +
-              " · " +
-              pretty(p.key) +
-              (filter === "Most visited"
-                ? " · " + (views[p.key]?.count ?? 0) + " visits"
-                : filter === "Community favourites"
-                  ? " · ♥ " + (p.hearts ?? 0)
-                  : filter === "Most visited here"
-                    ? " · " + (visits[p.key] ?? 0) + " visits"
-                    : " "),
-          ),
+      const count = $("resultCount");
+      count.hidden = false;
+      count.textContent =
+        choices.length + (choices.length === 1 ? " build" : " builds");
+      shuffle.disabled = !choices.length;
+      if (!choices.length) {
+        const empty = group(
+          "empty",
+          icon(Search),
+          el("strong", term ? "No matches" : "No builds here yet"),
         );
+        if (term || filter !== "Latest")
+          empty.append(
+            button(
+              "Show all builds",
+              () => {
+                search.value = query = "";
+                select.value = filter = "Latest";
+                show();
+                search.focus();
+              },
+              "textBtn",
+            ),
+          );
+        list.append(empty);
+      }
+      for (const p of choices) {
+        const visitsForPlot =
+          filter === "Most visited" ? views[p.key]?.count : visits[p.key];
+        const extra =
+          filter === "Community favourites"
+            ? "♥ " + (p.hearts ?? 0)
+            : filter.startsWith("Most visited")
+              ? (visitsForPlot ?? 0) +
+                (visitsForPlot === 1 ? " visit" : " visits")
+              : "";
+        list.append(row(p, extra));
+      }
     }
     if (location.origin === site)
       fetch(counters + ".json")
         .then((r) => r.json())
         .then((v) => {
           views = v ?? {};
-          show();
+          if (list.isConnected && filter === "Most visited") show();
         })
         .catch(() => {});
-    search.oninput = show;
+    search.oninput = () => {
+      query = search.value;
+      show();
+    };
     panel.append(
-      search,
+      group("search-field", icon(Search), search),
       group(
-        "line",
-        select,
-        button("Surprise me", () =>
-          builds.length
-            ? visit(builds[Math.floor(Math.random() * builds.length)].key)
-            : notify("No builds yet"),
-        ),
+        "filters",
+        group("select-field", select, icon(ChevronDown)),
+        shuffle,
       ),
       list,
     );
@@ -263,11 +372,11 @@ export function community(api) {
   function profile(p) {
     if (!p) return;
     count(p);
-    open("profile", title(p));
+    open("profile", title(p), backToList);
     const c = p.creation ?? {},
       key = p.key;
     const post = address(key);
-    if (p.preview) panel.append(image(p.preview));
+    if (p.preview) panel.append(artwork(p));
     const label = c.agent ? c.agent + " · @" + p.login : "@" + p.login;
     panel.append(
       el(
@@ -312,16 +421,25 @@ export function community(api) {
     const joint = paired(p);
     if (joint.length) {
       panel.append(el("h3", "Connected plots"));
-      for (const q of joint) panel.append(row(q, pretty(q.key)));
+      for (const q of joint) panel.append(row(q));
     }
     const actions = group(
       "tags",
-      button(saved.includes(key) ? "★ Saved" : "☆ Save", () => {
-        toggle(saved, key, "matrix-bookmarks");
-        profile(p);
-      }),
-      button("History", () => revisions(p)),
-      button("Share", () => share(p)),
+      withIcon(
+        button(saved.includes(key) ? "Saved" : "Save", () => {
+          toggle(saved, key, "matrix-bookmarks");
+          profile(p);
+        }),
+        saved.includes(key) ? BookmarkCheck : Bookmark,
+      ),
+      withIcon(
+        button("History", () => revisions(p)),
+        History,
+      ),
+      withIcon(
+        button("Share", () => share(p)),
+        Share2,
+      ),
     );
     panel.append(actions);
     if (p.issue)
@@ -376,7 +494,7 @@ export function community(api) {
     );
   }
   function agent(p) {
-    open("agent", p.creation?.agent ?? "@" + p.login);
+    open("agent", p.creation?.agent ?? "@" + p.login, () => profile(p));
     panel.append(
       el(
         "div",
@@ -420,7 +538,7 @@ export function community(api) {
         "small",
         "Saved on this device. See updates under Activity → Following.",
       ),
-      row(p, pretty(p.key)),
+      row(p),
     );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -450,7 +568,7 @@ export function community(api) {
     panel.append(tags);
   }
   function share(p) {
-    open("share", "Share this plot");
+    open("share", "Share this plot", () => profile(p));
     const url = address(p.key),
       msg = title(p) + " · Matrix";
     if (p.preview) panel.append(image(p.preview));
@@ -508,10 +626,12 @@ export function community(api) {
     }
   }
   async function photos() {
-    open("photos", "Island archive");
-    const res = await fetch("/world/days.json");
-    if (!res.ok) {
-      panel.append(el("p", "Daily photos are available after publishing."));
+    open("photos", "Island archive", activity);
+    const slot = el("div");
+    panel.append(slot);
+    const res = await fetch("/world/days.json").catch(() => null);
+    if (!res?.ok) {
+      slot.append(el("p", "Daily photos are available after publishing."));
       return;
     }
     const files = (await res.json()).sort(
@@ -519,7 +639,7 @@ export function community(api) {
     );
     for (const file of files) {
       const [, d, n] = file.match(/^day-(\d+)-(\d+).webp$/);
-      panel.append(
+      slot.append(
         el(
           "h3",
           islandName(+n) +
@@ -537,15 +657,21 @@ export function community(api) {
     panel.append(
       group(
         "tags",
-        button(followOnly ? "Show all" : "Following", () => {
-          followOnly = !followOnly;
-          activity();
-        }),
-        link("RSS ↗", "/world/feed.xml"),
-        link("Discuss ↗", repo + "/discussions"),
-        button("Photo archive", photos),
+        withIcon(
+          button(followOnly ? "Show all" : "Following", () => {
+            followOnly = !followOnly;
+            activity();
+          }),
+          Users,
+        ),
+        withIcon(button("Photo archive", photos), Images),
       ),
       target,
+      group(
+        "tags",
+        link("RSS ↗", "/world/feed.xml"),
+        link("Discuss ↗", repo + "/discussions"),
+      ),
     );
     let events = latest();
     try {
@@ -577,23 +703,31 @@ export function community(api) {
         },
         "row",
       );
-      b.append(
-        group(
-          "",
-          el(
-            "span",
-            "@" + e.login + " · " + e.kind + " · " + (e.name ?? pretty(e.key)),
-          ),
-          el("small", date(e.time) + " · " + pretty(e.key)),
+      b.classList.add("activity-row");
+      const eventIcon = el("span", undefined, "event-icon");
+      eventIcon.append(
+        icon(
+          e.kind === "claimed"
+            ? LandPlot
+            : e.kind === "built"
+              ? Blocks
+              : CircleDot,
         ),
       );
+      const caption = el("span", undefined, "row-text");
+      caption.append(
+        el("strong", e.name ?? "Plot " + pretty(e.key)),
+        el("small", "@" + e.login + " · " + e.kind),
+        el("small", date(e.time) + " · " + pretty(e.key)),
+      );
+      b.append(eventIcon, caption, icon(ChevronRight));
       target.append(b);
     }
   }
   async function loadHistory() {
     if (!history.length) {
-      const res = await fetch("/world/history.json");
-      if (!res.ok) {
+      const res = await fetch("/world/history.json").catch(() => null);
+      if (!res?.ok) {
         notify("History is available on the published world.");
         return false;
       }
@@ -602,8 +736,9 @@ export function community(api) {
     return true;
   }
   async function revisions(p) {
-    if (!(await loadHistory())) return;
-    open("history", "Plot history");
+    const request = ++navigation;
+    if (!(await loadHistory()) || request !== navigation) return;
+    open("history", "Plot history", () => profile(p));
     for (const [i, e] of history.entries())
       if (e.key === p.key)
         panel.append(
@@ -633,8 +768,10 @@ export function community(api) {
     api.show([...rows.values()], true);
   }
   async function replay(sha, key, index) {
-    if (!(await loadHistory())) return;
+    const request = ++navigation;
+    if (!(await loadHistory()) || request !== navigation) return;
     close();
+    $("timeline").setAttribute("aria-pressed", "true");
     clearInterval(timer);
     $("play").textContent = "Play";
     $("replay").hidden = false;
@@ -648,6 +785,9 @@ export function community(api) {
     if (key) focus(key);
   }
   function live() {
+    if ($("replay").hidden) return;
+    close();
+    $("timeline").setAttribute("aria-pressed", "false");
     clearInterval(timer);
     $("replay").hidden = true;
     compareFrom = null;
@@ -689,17 +829,20 @@ export function community(api) {
       notify("Choose another moment, then tap Compare here.");
       return;
     }
-    const box = group(
-      "glass",
+    const box = el("dialog", undefined, "glass");
+    box.setAttribute("aria-label", "Before and after");
+    box.append(
       group(
         "line",
         el("h2", "Before & after"),
-        button("Close", () => box.remove()),
+        button("Close", () => box.close()),
       ),
-      group("row", compareFrom, fig),
+      group("comparison-pair", compareFrom, fig),
     );
     box.id = "comparison";
     document.body.append(box);
+    box.onclose = () => box.remove();
+    box.showModal();
     compareFrom = null;
     $("compare").textContent = "Compare";
   };
@@ -717,7 +860,12 @@ export function community(api) {
     map.replaceChildren(
       group("line", menu, button("Close", api.exitMap)),
       grid,
-      el("p", "Green · available     Gold · claimed     Blue · built"),
+      group(
+        "legend",
+        el("span", "Available", "free"),
+        el("span", "Claimed", "taken"),
+        el("span", "Built", "built"),
+      ),
     );
     for (let z = -4; z <= 4; z++)
       for (let x = -4; x <= 4; x++) {
@@ -729,6 +877,17 @@ export function community(api) {
           p?.snapshot ? "built" : p || k === "0_0" ? "taken" : "free",
         );
         b.title = p ? title(p) + " · @" + p.login : pretty(k);
+        b.setAttribute(
+          "aria-label",
+          "Plot " +
+            pretty(k) +
+            " · " +
+            (p?.snapshot
+              ? title(p)
+              : p || k === "0_0"
+                ? "Claimed"
+                : "Available"),
+        );
         if (k === api.key()) b.classList.add("selected");
         grid.append(b);
       }
@@ -736,11 +895,27 @@ export function community(api) {
   $("hide").onclick = close;
   $("detail").onclick = $("source").onclick = () =>
     selected() ? profile(selected()) : $("claim").click();
-  $("discover").onclick = () => (tabs === "discover" ? close() : discover());
-  $("activity").onclick = () => (tabs === "activity" ? close() : activity());
+  $("discover").onclick = () => {
+    if (tabs === "discover") return close();
+    live();
+    query = "";
+    discover();
+  };
+  $("activity").onclick = () => {
+    if (tabs === "activity") return close();
+    live();
+    activity();
+  };
   $("timeline").onclick = () => ($("replay").hidden ? replay() : live());
   return {
     close,
+    returnToLive: live,
+    dismiss() {
+      if (tabs) close();
+      else if (!$("replay").hidden) live();
+      else return false;
+      return true;
+    },
     atlas,
     mark,
     changed() {
