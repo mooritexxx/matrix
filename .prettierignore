@@ -1,0 +1,4 @@
+dist
+public/world
+.tmp
+package-lock.json

@@ -1,0 +1,23 @@
+name: Land registry
+on:
+  issues:
+    types: [opened]
+permissions:
+  issues: write
+  contents: write
+  actions: write
+jobs:
+  claim:
+    if: startsWith(github.event.issue.title, 'Claim ') || startsWith(github.event.issue.title, 'Release ')
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node scripts/claim.js
+        env:
+          GH_TOKEN: ${{ github.token }}

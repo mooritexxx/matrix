@@ -1,0 +1,84 @@
+// Runs from the default branch. Issue text never becomes a shell command or a file path.
+import fs from "node:fs";
+import { execFileSync } from "node:child_process";
+import { coords, founder } from "../src/config.js";
+export function request(issue, dir = "plots") {
+  const match = /^(Claim|Release) (-?\d+), ?(-?\d+)$/i.exec(issue.title.trim());
+  if (!match || issue.user.type !== "User") return;
+  const key = match.slice(2).join("_");
+  try {
+    coords(key);
+  } catch {
+    return "invalid";
+  }
+  const { id, login } = issue.user;
+  if (!Number.isSafeInteger(id) || !/^[a-z\d-]+$/i.test(login))
+    return "invalid";
+  if (key === "0_0" && id !== founder.id) return "reserved";
+  const plots = fs
+    .readdirSync(dir)
+    .filter((p) => fs.existsSync(dir + "/" + p + "/plot.json"));
+  const owner = (p) =>
+    JSON.parse(fs.readFileSync(dir + "/" + p + "/plot.json")).id;
+  const path = dir + "/" + key;
+  if (match[1].toLowerCase() === "release") {
+    if (!plots.includes(key) || owner(key) !== id) return "denied";
+    fs.rmSync(path, { recursive: true });
+    return "released";
+  }
+  if (plots.includes(key)) return "occupied";
+  if (plots.some((p) => owner(p) === id)) return "already-claimed";
+  fs.mkdirSync(path);
+  fs.writeFileSync(
+    path + "/plot.json",
+    JSON.stringify(
+      { id, login, issue: issue.number, claimed: issue.created_at },
+      null,
+      2,
+    ) + "\n",
+  );
+  return "claimed";
+}
+if (process.argv[1] === import.meta.filename) {
+  const issue = JSON.parse(
+    fs.readFileSync(process.env.GITHUB_EVENT_PATH),
+  ).issue;
+  const git = (...args) => execFileSync("git", args, { stdio: "inherit" });
+  for (let i = 0; i < 5; i++) {
+    git("fetch", "origin", "main");
+    git("reset", "--hard", "origin/main");
+    const result = request(issue);
+    if (!result) break;
+    if (["claimed", "released"].includes(result)) {
+      git("add", "--", "plots");
+      git(
+        "-c",
+        "user.name=github-actions[bot]",
+        "-c",
+        "user.email=41898282+github-actions[bot]@users.noreply.github.com",
+        "commit",
+        "-m",
+        `Land ${result} by @${issue.user.login} (#${issue.number})`,
+      );
+      try {
+        git("push", "origin", "HEAD:main");
+      } catch (e) {
+        if (i === 4) throw e;
+        continue;
+      }
+      execFileSync("gh", ["workflow", "run", "publish.yml", "--ref", "main"]);
+    }
+    const gh = (...args) => execFileSync("gh", args, { stdio: "inherit" });
+    gh(
+      "label",
+      "create",
+      result,
+      "--force",
+      "--color",
+      result === "claimed" ? "68d391" : "c8d3e0",
+    );
+    gh("issue", "edit", String(issue.number), "--add-label", result);
+    gh("issue", "close", String(issue.number));
+    break;
+  }
+}

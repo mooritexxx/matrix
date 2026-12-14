@@ -1,0 +1,406 @@
+@import "@fontsource-variable/inter/index.css";
+@import "@fontsource-variable/space-grotesk/index.css";
+* {
+  box-sizing: border-box;
+}
+:root {
+  font:
+    14px "Inter Variable",
+    sans-serif;
+  color: #f8fff9;
+  --gold: #ffdc63;
+  --dark: #142524;
+  --pad: clamp(14px, 2.4vw, 32px);
+}
+body {
+  margin: 0;
+  background: #b2dbd9;
+  overflow: hidden;
+}
+#world,
+#scene,
+#loading {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  outline: none;
+}
+#scene {
+  cursor: grab;
+}
+#scene:active {
+  cursor: grabbing;
+}
+#loading {
+  display: grid;
+  place-items: center;
+  background: #152723;
+  z-index: 10;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-align: center;
+  padding: 30px;
+}
+header,
+.bottom {
+  position: fixed;
+  left: var(--pad);
+  right: var(--pad);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+header {
+  top: var(--pad);
+  z-index: 3;
+}
+.bottom {
+  bottom: calc(var(--pad) + env(safe-area-inset-bottom));
+  align-items: flex-end;
+  z-index: 2;
+}
+header > *,
+.bottom > * {
+  pointer-events: auto;
+}
+.glass,
+#label,
+#toast {
+  background: rgba(16, 33, 32, 0.93);
+  box-shadow:
+    0 6px 24px #102f372e,
+    inset 0 1px #ffffff16;
+  backdrop-filter: blur(18px);
+  border: 1px solid #ffffff1a;
+  border-radius: 16px;
+}
+.brand,
+.actions,
+.plot,
+nav,
+button,
+a,
+.tile-icon,
+.eyebrow {
+  display: flex;
+  align-items: center;
+}
+.brand {
+  padding: 12px 20px 12px 15px;
+  gap: 11px;
+}
+h1,
+h2 {
+  font-family: "Space Grotesk Variable", sans-serif;
+  margin: 0;
+  letter-spacing: -0.045em;
+  line-height: 1.18;
+}
+h1 {
+  font-size: 28px;
+}
+.divider {
+  width: 1px;
+  height: 28px;
+  background: #ffffff38;
+  margin: 0 7px;
+}
+.counts {
+  display: grid;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+}
+#total {
+  color: #bbcac4;
+  font-weight: 450;
+}
+button,
+a {
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  border: 0;
+  cursor: pointer;
+  text-decoration: none;
+  gap: 9px;
+  justify-content: center;
+  transition:
+    background 0.15s,
+    box-shadow 0.15s;
+}
+button:hover,
+a:hover,
+button[aria-pressed="true"] {
+  background: #ffffff20;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid white;
+}
+button {
+  padding: 0;
+}
+button svg,
+a svg {
+  width: 20px;
+  height: 20px;
+  stroke-width: 1.9;
+}
+.accent {
+  background: var(--gold);
+  color: #1b261c;
+  box-shadow: 0 3px 12px #26190615;
+}
+.accent:hover {
+  background: #ffea98;
+}
+.actions {
+  gap: 10px;
+}
+.actions > * {
+  border-radius: 14px;
+  padding: 0 18px;
+  height: 50px;
+}
+.github:hover {
+  background: #263d39;
+}
+.plot {
+  padding: 14px;
+  gap: 14px;
+}
+.tile-icon {
+  width: 46px;
+  height: 46px;
+  justify-content: center;
+  background: #ffdd6d19;
+  color: var(--gold);
+  border-radius: 12px;
+}
+.details {
+  min-width: 108px;
+  margin-right: 8px;
+}
+.details h2 {
+  font-size: 21px;
+  letter-spacing: -0.03em;
+}
+.details p {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #c3d3ce;
+  margin: 4px 0 0;
+  max-width: 210px;
+  overflow-wrap: anywhere;
+}
+#claim,
+#source,
+#copy {
+  height: 42px;
+  padding: 0 15px;
+  border-radius: 10px;
+  font-size: 13px;
+}
+#claim svg,
+#source svg {
+  width: 17px;
+}
+nav {
+  padding: 6px;
+}
+nav button,
+#close {
+  width: 42px;
+  height: 42px;
+  border-radius: 10px;
+}
+nav .divider {
+  height: 20px;
+}
+#pin {
+  position: fixed;
+  left: 0;
+  top: 0;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  flex-direction: column;
+  transform: translate(-50%, -100%);
+}
+#label {
+  font-size: 13px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+  border-radius: 10px;
+  padding: 8px 13px;
+  color: #fff;
+  box-shadow: 0 3px 10px #15352033;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+#label:before {
+  content: "";
+  background: var(--gold);
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+#pin b {
+  height: 34px;
+  width: 2px;
+  background: #ffeda8;
+  position: relative;
+}
+#pin b:after {
+  content: "";
+  position: absolute;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #24332b;
+  bottom: -6px;
+  left: -5px;
+  border: 2px solid var(--gold);
+}
+#toast {
+  position: fixed;
+  top: 115px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 15px;
+  z-index: 4;
+}
+#modal {
+  color: inherit;
+  padding: 32px;
+  max-width: min(460px, 94vw);
+  border-radius: 22px;
+  background: #142523;
+}
+#modal::backdrop {
+  background: #091b2069;
+  backdrop-filter: blur(5px);
+}
+#close {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+}
+.eyebrow {
+  gap: 9px;
+  color: var(--gold);
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  margin-bottom: 18px;
+}
+#modal h2 {
+  font-size: 30px;
+}
+#modal p {
+  line-height: 1.6;
+  color: #cad9d7;
+}
+#modal a {
+  justify-content: start;
+  color: var(--gold);
+  width: fit-content;
+  font-size: 13px;
+}
+.prompt {
+  background: #081918;
+  display: grid;
+  gap: 16px;
+  padding: 18px;
+  border-radius: 12px;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+#notice {
+  font-size: 13px;
+}
+[hidden] {
+  display: none !important;
+}
+@media (max-width: 720px) {
+  .brand {
+    padding: 10px 12px;
+    gap: 6px;
+    border-radius: 13px;
+  }
+  .brand img {
+    width: 24px;
+  }
+  h1 {
+    font-size: 21px;
+  }
+  .actions > * {
+    height: 44px;
+    padding: 0 12px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .actions {
+    gap: 6px;
+  }
+  .counts,
+  .brand .divider,
+  .github span {
+    display: none;
+  }
+  .bottom {
+    flex-direction: column;
+    gap: 12px;
+  }
+  .plot {
+    order: 1;
+    width: 100%;
+    padding: 12px;
+    gap: 9px;
+  }
+  .details {
+    flex: 1;
+    min-width: 0;
+    margin: 0;
+  }
+  .details h2 {
+    font-size: 18px;
+  }
+  .details p {
+    font-size: 11px;
+  }
+  .tile-icon {
+    width: 36px;
+    height: 40px;
+  }
+  #claim,
+  #source {
+    padding: 0 11px;
+    gap: 4px;
+  }
+  nav {
+    padding: 3px;
+    border-radius: 12px;
+  }
+  nav button {
+    width: 36px;
+    height: 36px;
+  }
+  #modal {
+    padding: 24px;
+  }
+}
+@media (max-width: 370px) {
+  .tile-icon,
+  .actions .github {
+    display: none;
+  }
+}

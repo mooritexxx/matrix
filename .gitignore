@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.firebase/
+*debug.log
+.env*
+gha-creds-*.json
+.DS_Store
+.tmp/
+public/world/
