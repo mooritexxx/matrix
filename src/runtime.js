@@ -46,9 +46,12 @@ function frame(){
  return [ ...o.matrixWorld.elements,...o.material.color.toArray(),o.material.opacity,visible?1:0 ]
  })
 }
-globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',game:typeof plot.play==='function'||undefined,parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
+globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function'||typeof plot.onVisit==='function',game:typeof plot.play==='function'||undefined,parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
  lights:lights.map(o=>[...o.matrixWorld.elements.slice(12,15),...o.color.toArray(),o.intensity,o.distance])})
-globalThis.step=(t,d,click,keys,player)=>{
+let previousVisit
+globalThis.step=(t,d,click,keys,player,visiting)=>{
+ if(typeof plot.onVisit==='function' && previousVisit!==visiting)plot.onVisit(visiting)
+ previousVisit=visiting
  if(typeof plot.onKeys==='function')plot.onKeys(keys)
  if(click&&typeof plot.onClick==='function')plot.onClick(...click)
  if(typeof plot.update==='function')plot.update(t,d)
@@ -133,10 +136,12 @@ export async function sandbox(three, source) {
         until = performance.now() + 150;
         return evaluate("advance()");
       },
-      tick(t, d, click = null, keys = [], player = null) {
+      tick(t, d, click = null, keys = [], player = null, visiting = false) {
         until = performance.now() + 60;
         return evaluate(
-          "step(..." + JSON.stringify([t, d, click, keys, player]) + ")",
+          "step(..." +
+            JSON.stringify([t, d, click, keys, player, !!visiting]) +
+            ")",
         );
       },
       dispose: () => vm.dispose(),

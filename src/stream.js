@@ -351,6 +351,10 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
             player: p.session?.read(d),
             click: p.click ?? null,
             keys: p === builds[0] ? keys : [],
+            // Walk shares only proximity. The selected game receives player input separately.
+            visiting:
+              onFoot &&
+              Math.hypot(target.x - p.point.x, target.z - p.point.z) <= 42,
           });
           p.click = null;
           p.last = now;

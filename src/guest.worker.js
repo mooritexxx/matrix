@@ -16,7 +16,16 @@ self.onmessage = async ({ data }) => {
       );
       postMessage(app.initial.frame);
     } else
-      postMessage(app.tick(data.t, data.d, data.click, data.keys, data.player));
+      postMessage(
+        app.tick(
+          data.t,
+          data.d,
+          data.click,
+          data.keys,
+          data.player,
+          data.visiting,
+        ),
+      );
   } catch {
     postMessage(null);
   }
