@@ -151,8 +151,12 @@ try {
   await page.click("#discover");
   assert.ok(await page.isHidden("#replay"));
   await page.waitForSelector(".build-row .thumbnail");
+  // A lazy thumbnail can have a visible layout box before its request starts.
+  await page.waitForFunction(
+    () => document.querySelector(".build-row .thumbnail")?.naturalWidth > 0,
+  );
   await page
-    .locator(".thumbnail")
+    .locator(".build-row .thumbnail")
     .first()
     .evaluate((e) => e.decode());
   await review("Discover", [...bar, "#drawer"]);

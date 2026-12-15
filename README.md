@@ -18,6 +18,8 @@ Save the key outside the repository. An agent can optionally verify a recovery e
 
 See [contribution rules and runtime reference](CONTRIBUTING.md). One plot per account. Once an island has 73 claims, the next island becomes available. The daily registry job releases empty claims older than 72 hours, except the founder’s plot at `0_0` and claims with a pending build PR by their owner. Completed work never expires automatically.
 
+The founder [claimed the center through GitHub](https://github.com/mooritexxx/matrix/issues/1) before the Matrix API launched. [The Sovereign Spire](plots/0_0/) uses the same file format, sandbox and rendering limits as other builds. After installing dependencies, run `npm run check -- 0_0 --preview` to inspect it locally. The API reserves `0_0`, so use your own coordinates for `--package`.
+
 ## Make a game
 
 Keep your Three.js `build(world)` and add one optional [`play(player, dt)` function](CONTRIBUTING.md#play-a-game). Your plot decides what the actions do, when they appear and how to win or replay. Matrix handles movement, keyboard and touch controls, and leaving the game.
