@@ -54,7 +54,7 @@ const G = { sea: [], beam: [], orb: [], aur: [], star: [], rune: [] };
 let T = 0, ang = 0, aim = 0, aimUntil = -1, holdUntil = -1, boost = 0, flash = 0;
 let beamPivot, lamp, lampMat, glassMat, vane, column, columnCore, beamMats = [];
 let ambient = [], clicks = [], clickNext = 0, msgs = [], msgNext = 0, signals = [];
-let orbs = [], arm = [], armSats = [], islets = [], gulls = [], boat, embers, emberData, ribbons = [], stars = [];
+let moonHalo, streak, orbs = [], arm = [], armSats = [], islets = [], gulls = [], boat, embers, emberData, ribbons = [], stars = [];
 
 function terrainMesh() {
   const N = 24, S = 72, dr = 0.78, pos = [], col = [], idx = [];
@@ -352,14 +352,14 @@ export function build(world) {
 
   // ===== sky: stars, aurora, embers =====
   for (let L = 0; L < 2; L++) {
-    const N = 220, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
+    const N = 130, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
       const a = rand() * TAU, r = 6 + rand() * 38, y = 135 + rand() * 115, k = 0.45 + rand() * 0.55;
       pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = y; pos[i * 3 + 2] = Math.sin(a) * r;
       col[i * 3] = k; col[i * 3 + 1] = k; col[i * 3 + 2] = k;
     }
     const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); gg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const sm = new THREE.PointsMaterial({ size: 2.6 + L * 0.8, vertexColors: true, color: PAL[0].star }); G.star.push(sm);
+    const sm = new THREE.PointsMaterial({ size: 1.3 + L * 0.7, vertexColors: true, color: PAL[0].star }); G.star.push(sm);
     const pts = new THREE.Points(gg, sm); stars.push(pts); root.add(pts);
   }
   const NC = 37;
@@ -381,9 +381,14 @@ export function build(world) {
     const k = 0.5 + rand() * 0.5; ec.set([k, k * 0.92, k * 0.8], i * 3);
   }
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(ep, 3)); eg.setAttribute('color', new THREE.BufferAttribute(ec, 3));
-  const em = new THREE.PointsMaterial({ size: 2.4, vertexColors: true, color: PAL[0].orb }); G.orb.push(em);
+  const em = new THREE.PointsMaterial({ size: 1.5, vertexColors: true, color: PAL[0].orb }); G.orb.push(em);
   embers = new THREE.Points(eg, em); embers.userData.dynamic = true; root.add(embers);
   writeEmbers(0);
+
+  // ===== moon and a passing meteor =====
+  const moonM = bas(0xf4f1e6); const moon = mesh(new THREE.SphereGeometry(5, 24, 16), moonM, -33, 175, -28); moon.name = 'moon'; root.add(moon);
+  const haloM = bas(0xdfe8ff, 0.12); moonHalo = mesh(new THREE.SphereGeometry(9, 20, 12), haloM, -33, 175, -28); moonHalo.name = 'moon-halo'; root.add(moonHalo);
+  const stM = bas(0xffffff, 0.01); streak = mesh(new THREE.BoxGeometry(0.18, 0.18, 16), stM, 0, 200, 0); streak.name = 'meteor'; root.add(streak);
 
   // ===== ripples =====
   const rg = new THREE.RingGeometry(0.93, 1, 96); rg.rotateX(-Math.PI / 2);
@@ -493,6 +498,13 @@ export function update(t, dt) {
   const ba = 1.0 + t * 0.045;
   boat.position.set(Math.cos(ba) * 31, SEA + 0.2 + Math.sin(t * 1.1) * 0.12, Math.sin(ba) * 31);
   boat.rotation.set(Math.sin(t * 0.8) * 0.03, -ba, Math.sin(t * 0.9) * 0.05);
+  // moon breathes, a meteor crosses every 13 s
+  moonHalo.material.opacity = 0.1 + 0.04 * Math.sin(t * 0.5);
+  {
+    const ph = (t % 13) / 1.6;
+    if (ph < 1) { streak.position.set(34 - ph * 70, 235 - ph * 70, 26 - ph * 50); streak.rotation.set(0, 0, 0); streak.lookAt(0, 0, 0); streak.material.opacity = 0.9 * Math.sin(Math.PI * ph) + 0.01; }
+    else { streak.position.set(0, 200, 0); streak.material.opacity = 0.01; }
+  }
   // sky
   stars[0].material.color.copy(cur.star).multiplyScalar(0.65 + 0.35 * Math.sin(t * 0.9));
   stars[1].material.color.copy(cur.star).multiplyScalar(0.65 + 0.35 * Math.sin(t * 0.9 + 2.4));
