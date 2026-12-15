@@ -1,0 +1,6 @@
+{
+  "name": "Prism Relay",
+  "description": "An open-air circuit of floating prisms. Charge all three before the first one dims.",
+  "instructions": "Choose Play game. Walk close to a gold prism and tap Charge or press 1. The first charge starts a 20-second round. Lit prisms turn mint green.",
+  "spawn": { "x": 0, "y": 0.4, "z": 21, "yaw": 0 }
+}

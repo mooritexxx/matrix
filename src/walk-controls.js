@@ -13,6 +13,7 @@ import {
 import { Kite, kiteRig, station } from "./kite.js";
 import { physics } from "./physics.js";
 import { entrance, Walker } from "./walk.js";
+import { gameControls } from "./game.js";
 
 const $ = (id) => document.getElementById(id);
 const clamp = MathUtils.clamp;
@@ -121,6 +122,7 @@ export function walkControls({
   const dialog = $("walkSettings"),
     stick = $("stick");
   const draw = radar();
+  const game = gameControls(canvas, () => visit(current, true));
   const velocity = new Vector3(),
     up = new Vector3(0, 1, 0);
   let walker,
@@ -171,6 +173,7 @@ export function walkControls({
     stick.classList.remove("active");
   };
   function stop() {
+    game.clear();
     setAuto(false);
     setRun(false);
     resetStick();
@@ -198,6 +201,7 @@ export function walkControls({
     if (value) reveal();
   }
   function refresh(key, rows) {
+    if (key !== current) game.end();
     current = key;
     currentLocal = locationKey(key, island(coords(key)[0]));
     const plot = rows.get(key);
@@ -223,7 +227,9 @@ export function walkControls({
         }
       }
     }
-    $("walkNext").hidden = !next || next.key === key;
+    const playable = !!(plot?.game && plot.program);
+    game.offer(playable);
+    $("walkNext").hidden = playable || !next || next.key === key;
     if (next) {
       $("walkDest").textContent = title(next);
       $("walkNext").title = "Visit " + title(next) + " (N)";
@@ -349,7 +355,8 @@ export function walkControls({
     return true;
   }
   use.onclick = $("kiteRelease").onclick = useAction;
-  function enter(center, key, rows) {
+  function enter(center, key, rows, playing) {
+    game.end();
     drop();
     const first = !walker;
     stop();
@@ -360,15 +367,17 @@ export function walkControls({
     pitch = 0.18;
     loading = false;
     refresh(key, rows);
+    if (playing) game.begin(currentLocal);
     camera.near = 0.08;
     fov();
     camera.position.copy(walker.eye);
     camera.rotation.set(pitch, yaw, 0, "YXZ");
     focus();
-    intro = first;
+    intro = first && !playing;
     hint();
   }
   function exit() {
+    game.end();
     drop();
     stop();
     clean(false);
@@ -463,7 +472,7 @@ export function walkControls({
     setRun(!run);
     focus();
   };
-  $("walkReset").onclick = () => visit(current);
+  $("walkReset").onclick = () => visit(current, !!game.session);
   $("walkNext").onclick = () => {
     if (next && next.key !== current) visit(next.key);
   };
@@ -584,12 +593,20 @@ export function walkControls({
         $("map").click();
         return true;
       }
+      if (game.session && !paused()) {
+        game.end();
+        stop();
+        clearKeys();
+        focus();
+        return true;
+      }
       return false;
     }
     if (paused()) {
       if (e.key.toLowerCase() === "m" && !$("atlas").hidden) $("map").click();
       return true;
     }
+    if (game.key(e)) return true;
     const k = e.key.toLowerCase();
     if ((k === " " || k === "enter") && e.target.closest("button,a"))
       return true;
@@ -658,6 +675,9 @@ export function walkControls({
         const speed =
           run || held.has("shift") ? physics.runSpeed : physics.walkSpeed;
         velocity.clampLength(0, 1);
+        const moveX = velocity.x,
+          moveZ = velocity.z;
+        if (game.session && !game.session.walk) velocity.set(0, 0, 0);
         if (kite) {
           const wasFlying = kite.flying;
           const jump = jumpUntil > performance.now();
@@ -683,7 +703,13 @@ export function walkControls({
           drop();
           hint("Landed · Kite returned to its rack");
         }
-        if (!kite) nearby = station(groups, walker);
+        if (!kite)
+          nearby = station(
+            game.session
+              ? groups.filter((g) => g.userData.key === currentLocal)
+              : groups,
+            walker,
+          );
         prompt();
         if (auto) {
           stuck =
@@ -697,6 +723,19 @@ export function walkControls({
           "_" +
           Math.round(walker.feet.z / size);
         if (key !== currentLocal) select(key);
+        if (game.session) {
+          const [col, row] = coords(currentLocal);
+          game.session.pose = {
+            x: walker.feet.x - col * size,
+            y: walker.feet.y,
+            z: walker.feet.z - row * size,
+            yaw,
+            pitch,
+            grounded: walker.grounded,
+            moveX,
+            moveZ,
+          };
+        }
       }
       camera.rotation.set(pitch, yaw, (kite?.bank ?? 0) * 0.24, "YXZ");
       rig?.(kite, camera, performance.now() * 0.001);
@@ -705,6 +744,7 @@ export function walkControls({
     dirty = false;
   }
   return {
+    game,
     enter,
     exit,
     stop,

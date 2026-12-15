@@ -271,6 +271,8 @@ async function main() {
         ? "Reserved for @" + founder.login
         : "Available · 100 × 100 m";
     $("source").hidden = !row;
+    $("source").querySelector("span").textContent =
+      row?.game && row.program && !historic ? "Play game" : "View plot";
     $("claim").hidden = !!row || historic;
     $("detail").disabled = historic && !row;
     history.replaceState(null, "", "#" + x + "," + z);
@@ -401,7 +403,7 @@ async function main() {
       ),
     activate: (x, y) => clickScene({ clientX: x, clientY: y }),
   });
-  function walkAt(key) {
+  function walkAt(key, playing = false) {
     setOverview(false);
     reader.close();
     if (!walking) {
@@ -420,7 +422,7 @@ async function main() {
     clearMovement();
     walking = true;
     hover.visible = false;
-    foot.enter(select.position, current, claimed);
+    foot.enter(select.position, current, claimed, playing);
     controls.target.set(camera.position.x, 0, camera.position.z);
     resize();
     modes();
@@ -576,12 +578,16 @@ async function main() {
   });
   if (!capture)
     setInterval(async () => {
-      if (document.hidden || recording) return;
+      if (document.hidden || recording || foot.game.session) return;
       try {
         const next = await (
           await fetch("/world/map.json", { cache: "no-store" })
         ).json();
-        if (JSON.stringify(next) === JSON.stringify(manifest)) return;
+        if (
+          foot.game.session ||
+          JSON.stringify(next) === JSON.stringify(manifest)
+        )
+          return;
         manifest = next;
         if (!historic) {
           populate(next.plots, false);
@@ -646,6 +652,7 @@ async function main() {
     );
     if (h) {
       const key = h.object.parent.userData.key;
+      if (foot.game.session && key !== foot.game.session.key) return;
       if (walking && foot.pick(h.object)) return;
       if (!walking) choose(globalKey(key));
       plots.click(key, h.point);
@@ -783,7 +790,13 @@ async function main() {
     last = now;
     controls.maxDistance = overview ? 3400 : 1550;
     if (fixed) {
-      plots.update(now, controls.target, camera.position, walking);
+      plots.update(
+        now,
+        controls.target,
+        camera.position,
+        walking,
+        foot.game.session,
+      );
       update(now * 0.001, camera);
       return;
     }
@@ -836,7 +849,13 @@ async function main() {
     update(now * 0.001, camera);
     // Do not leave a rider behind while a Walk dialog has paused movement.
     if (!walking || !foot.paused())
-      plots.update(now, controls.target, camera.position, walking);
+      plots.update(
+        now,
+        controls.target,
+        camera.position,
+        walking,
+        foot.game.session,
+      );
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
     renderer.render(scene, camera);
     p.copy(select.position).project(camera);

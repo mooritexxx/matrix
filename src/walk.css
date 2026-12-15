@@ -734,3 +734,132 @@
     font-size: 10px;
   }
 }
+
+/* A game uses the Next build slot while leaving Walk and its exit accessible. */
+#move #gameToggle {
+  bottom: var(--uplift);
+  right: var(--edge);
+  padding: 0 16px;
+  min-height: 44px;
+  border-radius: 13px;
+  font-weight: 700;
+}
+.playing #move #gameToggle {
+  background: var(--panel);
+  border: 1px solid #fff4;
+  color: white;
+}
+#gameStatus,
+#gameActions {
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100vw - var(--edge) * 2);
+  width: max-content;
+  text-align: center;
+  overflow-wrap: anywhere;
+}
+#gameStatus {
+  top: var(--under-bar);
+  padding: 10px 16px;
+  font-size: 14px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+#gameActions {
+  display: flex;
+  gap: 7px;
+  max-width: calc(100vw - 2 * var(--edge) - 324px);
+  bottom: calc(var(--uplift) + 70px);
+}
+#gameActions button {
+  min-width: 0;
+  min-height: 44px;
+  border-radius: 14px;
+  padding: 8px 14px;
+  font-weight: 700;
+  font-size: 14px;
+  gap: 7px;
+}
+#gameActions kbd {
+  background: var(--dark);
+  color: white;
+  font:
+    600 12px "Inter Variable",
+    sans-serif;
+  border-radius: 6px;
+  padding: 3px 6px;
+}
+.playing #move #walkHint {
+  bottom: calc(var(--uplift) + 130px);
+}
+@media (max-width: 860px), (pointer: coarse), (max-height: 520px) {
+  #move #gameToggle {
+    top: var(--under-bar);
+    bottom: auto;
+    left: var(--edge);
+    right: auto;
+  }
+  #gameStatus {
+    top: calc(var(--under-bar) + 51px);
+    font-size: 13px;
+  }
+  #gameActions {
+    max-width: calc(100vw - var(--edge) * 2);
+  }
+  #gameActions button {
+    padding: 7px 10px;
+    font-size: 13px;
+  }
+}
+@media (pointer: coarse), (max-width: 580px) {
+  #gameActions {
+    bottom: calc(var(--uplift) + clamp(108px, min(33vw, 28vh), 146px) + 24px);
+  }
+  #gameActions kbd {
+    display: none;
+  }
+}
+@media (max-width: 580px) and (min-height: 521px) {
+  #move #gameToggle {
+    top: auto;
+    bottom: var(--uplift);
+    left: auto;
+    right: var(--edge);
+  }
+  #gameStatus {
+    top: var(--under-bar);
+  }
+  #gameActions {
+    bottom: calc(var(--uplift) + clamp(108px, min(33vw, 28vh), 146px) + 82px);
+  }
+}
+@media (max-height: 520px) {
+  #gameStatus {
+    top: var(--under-bar);
+    max-width: calc(100vw - 2 * var(--edge) - 256px);
+    padding: 7px 10px;
+  }
+}
+@media (max-height: 520px) and (min-width: 581px) and (pointer: coarse) {
+  #gameActions {
+    max-width: calc(100vw - 2 * var(--edge) - 320px);
+    bottom: var(--uplift);
+  }
+}
+@media (max-height: 520px) and (max-width: 580px) {
+  .playing #walkRadar {
+    display: none;
+  }
+  #gameStatus {
+    left: calc(var(--edge) + 128px);
+    transform: none;
+    max-width: calc(100vw - 2 * var(--edge) - 128px);
+    font-size: 12px;
+    line-height: 1.12;
+    padding: 4px 6px;
+  }
+  #gameActions button {
+    padding: 4px 7px;
+    font-size: 12px;
+  }
+}

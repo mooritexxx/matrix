@@ -46,14 +46,17 @@ function frame(){
  return [ ...o.matrixWorld.elements,...o.material.color.toArray(),o.material.opacity,visible?1:0 ]
  })
 }
-globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
+globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',game:typeof plot.play==='function'||undefined,parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
  lights:lights.map(o=>[...o.matrixWorld.elements.slice(12,15),...o.color.toArray(),o.intensity,o.distance])})
-globalThis.step=(t,d,click,keys)=>{
+globalThis.step=(t,d,click,keys,player)=>{
  if(typeof plot.onKeys==='function')plot.onKeys(keys)
  if(click&&typeof plot.onClick==='function')plot.onClick(...click)
- plot.update(t,d)
+ if(typeof plot.update==='function')plot.update(t,d)
+ const game=player ? plot.play(player,d) ?? {} : undefined
+ if(game && typeof game.then==='function')throw Error('play() must be synchronous')
  const f=frame()
- return JSON.stringify(parts.some(o=>o.userData.dynamic)?{frame:f,positions:parts.map(o=>o.userData.dynamic?Array.from(o.geometry.attributes.position.array):null)}:f)
+ const positions=parts.some(o=>o.userData.dynamic)?parts.map(o=>o.userData.dynamic?Array.from(o.geometry.attributes.position.array):null):undefined
+ return JSON.stringify(player||positions?{frame:f,positions,game}:f)
 }
 `;
 
@@ -130,18 +133,10 @@ export async function sandbox(three, source) {
         until = performance.now() + 150;
         return evaluate("advance()");
       },
-      tick(t, d, click = null, keys = []) {
+      tick(t, d, click = null, keys = [], player = null) {
         until = performance.now() + 60;
         return evaluate(
-          "step(" +
-            JSON.stringify(t) +
-            "," +
-            JSON.stringify(d) +
-            "," +
-            JSON.stringify(click) +
-            "," +
-            JSON.stringify(keys) +
-            ")",
+          "step(..." + JSON.stringify([t, d, click, keys, player]) + ")",
         );
       },
       dispose: () => vm.dispose(),

@@ -4,8 +4,8 @@ import { PNG } from "pngjs";
 import * as T from "three";
 import { filePattern as allowed, maxFiles } from "../api/contract.js";
 export { allowed };
-export function readPlot(key, sha) {
-  const base = "plots/" + key + "/";
+export function readPlot(key, sha, root = "plots") {
+  const base = root + "/" + key + "/";
   const git = (...args) => execFileSync("git", args, { maxBuffer: 4_500_000 });
   const files = {};
   let total = 0;

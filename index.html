@@ -242,6 +242,9 @@
         <i data-lucide="arrow-right"></i>
       </button>
       <button id="walkUse" hidden><kbd>G</kbd><span></span></button>
+      <button id="gameToggle" class="accent" hidden>Play game</button>
+      <div id="gameStatus" class="glass" role="status" hidden></div>
+      <div id="gameActions" role="group" aria-label="Game actions" hidden></div>
       <div id="walkHint" class="glass" role="status" hidden></div>
       <div id="walkAim" hidden></div>
       <button
@@ -351,7 +354,7 @@
           Claim plot<i data-lucide="arrow-up-right"></i>
         </button>
         <button class="accent" id="source" hidden>
-          View plot <i data-lucide="arrow-up-right"></i>
+          <span>View plot</span><i data-lucide="arrow-up-right"></i>
         </button>
       </section>
       <nav class="glass" aria-label="Camera">

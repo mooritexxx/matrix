@@ -15,7 +15,8 @@ self.onmessage = async ({ data }) => {
         data.program.endsWith(".json") ? JSON.parse(source) : source,
       );
       postMessage(app.initial.frame);
-    } else postMessage(app.tick(data.t, data.d, data.click, data.keys));
+    } else
+      postMessage(app.tick(data.t, data.d, data.click, data.keys, data.player));
   } catch {
     postMessage(null);
   }

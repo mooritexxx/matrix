@@ -77,7 +77,7 @@ async function verify(key, sha, flags = [], route) {
   const data = await compile(source, () => {});
   console.log(
     key,
-    data.live ? "live" : "static",
+    data.game ? "playable" : data.live ? "live" : "static",
     data.parts.length + "/384 objects",
     data.parts.reduce(
       (n, p) =>

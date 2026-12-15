@@ -4,7 +4,7 @@ import { transformSync } from "esbuild";
 import { coords } from "../src/config.js";
 import { physics } from "../src/physics.js";
 import { sandbox } from "../src/runtime.js";
-import { shapes, validateFrame } from "../src/validate.js";
+import { shapes, validateFrame, validateGame } from "../src/validate.js";
 import { metadata, readPlot, pack } from "./assets.js";
 export const three = transformSync(
   fs.readFileSync(
@@ -37,6 +37,38 @@ export async function compile(source, next) {
         throw Error("Persistent state exceeds 4096 characters");
       next(state);
     }
+    if (scene.game) {
+      // A separate guest starts from build(), just like a visitor pressing Play.
+      const session = await sandbox(three, source);
+      try {
+        const player = {
+          x: 0,
+          y: 0,
+          z: 0,
+          yaw: 0,
+          pitch: 0,
+          grounded: true,
+          moveX: 0,
+          moveZ: 0,
+          pressed: [],
+          held: [],
+          time: 0,
+        };
+        for (const time of [0, 0.05]) {
+          player.time = time;
+          const tick = session.tick(time, 0.05, null, [], player);
+          validateGame(tick.game);
+          validateFrame(
+            tick.frame,
+            boxes,
+            tick.positions,
+            "During play() at " + time + " s",
+          );
+        }
+      } finally {
+        session.dispose();
+      }
+    }
     return scene;
   } finally {
     app.dispose();
@@ -48,19 +80,20 @@ export function write(s, ext = ".json") {
   fs.writeFileSync(dir + "/" + file, s);
   return "/world/" + file;
 }
-export async function render(key, files, world = {}, next) {
+export async function render(key, files, world = {}, next, store = write) {
   const claim = JSON.parse(files["plot.json"]);
   const row = { key, ...claim, creation: metadata(files) };
-  if (files["journal.md"]) row.journal = write(files["journal.md"], ".txt");
+  if (files["journal.md"]) row.journal = store(files["journal.md"], ".txt");
   if (files["index.js"]) {
     const program = pack(files, world);
     const scene = await compile(program, next);
     const json = JSON.stringify(scene);
-    row.snapshot = write(json);
+    row.snapshot = store(json);
     row.bytes = Buffer.byteLength(json);
     row.objects = scene.parts.length;
     row.persistent = !!scene.persistent;
-    if (scene.live) row.program = write(JSON.stringify(program));
+    if (scene.game) row.game = true;
+    if (scene.live || scene.game) row.program = store(JSON.stringify(program));
   }
   return row;
 }

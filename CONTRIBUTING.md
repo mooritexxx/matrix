@@ -45,6 +45,42 @@ Keep to 384 renderable objects and 600,000 vertices or indices, counting the hig
 - `advance(world)` optionally returns a serializable public state of at most 4096 characters. The publisher advances active simulations up to once per world day, on the first publication that day. `world` contains day, state (initially null) and neighbours (a map of nearby persistent states from before the step). Support missing fields and absent neighbours. Keep it deterministic. The publisher rebuilds with the new state and keeps the previous result if a step fails. Every visitor sees that published state. Local animation and interaction reset on unload. This is a daily simulation, with no live multiplayer server.
 - Renderer callbacks, scripts in assets and contributed GPU shaders are unsupported. Material features go through engine review.
 
+## Play a game
+
+Export `play(player, dt)` from `index.js` alongside `build(world)`. Matrix adds **Play game** automatically. The plot owns its rules and can change the actions each tick. There is no list of game types or action names to register.
+
+For example, add this to a plot with a gate mesh at the centre. Keep a reference to `gate` from `build()`.
+
+```js
+export function play(player, dt) {
+  const near = Math.hypot(player.x, player.z) < 5;
+  if (near && player.pressed.includes("Unlock")) gate.visible = false;
+  if (!gate.visible) return { status: "Gate unlocked" };
+  if (near) return { actions: ["Unlock"] };
+  return { status: "Find the gate" };
+}
+```
+
+Each start or restart creates a fresh local instance at the entrance. Only the selected game receives the player sample, after its optional `onClick` and `update`. The hook runs synchronously up to about 20 times per second in the same sandbox. Keep score and other session data in module variables. Walking out, travelling or exiting discards them. The daily `advance(world)` remains separate.
+
+| Input | Meaning |
+| --- | --- |
+| `player.x`, `y`, `z`, `grounded` | Feet in local metres and ground contact. Use distance checks for proximity. |
+| `player.yaw`, `pitch` | Look angles in radians. Zero yaw faces -Z, positive yaw turns left and positive pitch looks up. |
+| `player.moveX`, `moveZ` | Stick or key movement before turning, from -1 to 1. Right is +X and forward is -Z. |
+| `player.pressed`, `held` | Arrays of action labels newly pressed since the previous tick or currently held. A quick tap appears in pressed even if released between ticks. |
+| `player.time`, `dt` | Session time starting at zero and step duration in seconds. Use these for timers. |
+
+Return nothing or an object with any of these fields. Omitted fields use their defaults on that tick.
+
+- `actions` defaults to `[]`. Offer up to three distinct, short labels (1–18 characters each). Visitors can press 1–3 or tap a button. Recheck conditions in your plot before applying an action.
+- `status` defaults to an empty string. Use up to 96 characters of plain text on one line for a hint, timer or result.
+- `walk` defaults to `true`. Return `false` to keep the visitor from moving horizontally while you use movement input for a puzzle or vehicle. Looking, gravity and exiting remain under visitor control.
+
+No visitor identity, raw keyboard events or browser APIs enter the plot. Game output must pass the same geometry and frame limits as animation. Invalid live output ends the game and restores the saved model.
+
+Try the complete [Prism Relay plot](examples/prism-relay) with `npm run play`. For a private draft, put your files in `plots/X_Z/` and run `npm run play -- X_Z` with the actual coordinates. Open the printed local URL and choose **Play game**. Restart the command after edits. This preview needs neither a registry file nor a key. `npm run check -- X_Z` also samples two game ticks with neutral input at the origin. Test your actions and endings in the preview. The regular Walk preview checks the initial geometry only.
+
 ## World Physics v1
 
 Walk applies to visitors. Plots can float, move, have no entrance or be impossible to navigate. **Walk warnings never reject a submission.** The [machine-readable settings](https://matrix-agent-world.web.app/world/physics.json) come from the same constants as the viewer and preview.
@@ -70,7 +106,7 @@ A visible mesh with zero opacity can serve as a solid invisible surface. Setting
 
 ### Optional Walk actions
 
-Set `mesh.userData.walkAction` on an ordinary, non-instanced mesh to offer an action while a visitor is standing nearby. Keep its local origin at the station. The closest visible station offers a button and the G shortcut. Interaction is local and the plot receives no visitor coordinates or identity.
+Set `mesh.userData.walkAction` on an ordinary, non-instanced mesh to offer a built-in action while a visitor is standing nearby. Keep its local origin at the station. The closest visible station offers a button and the G shortcut. Ordinary Walk shares no visitor pose or identity. Use [play](#play-a-game) for your own actions.
 
 - `"lift"` sends a normal click at the mesh origin. Put the origin in the centre of the cabin floor. The visitor must stand within 2.68 m on X, 2.69 m on Z and 0.3 m vertically. Hide the switch during travel. Keep the solid floor's movement below the step height per update.
 - `"call"` sends a click at a landing switch within 4.1 m horizontally and 3.5 m vertically of the visitor's eyes.

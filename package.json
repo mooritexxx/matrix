@@ -4,6 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/world.js && vite",
+    "play": "node scripts/play.js",
     "build": "node scripts/world.js && vite build",
     "test": "node --test tests/*.test.js",
     "check": "node scripts/check.js",

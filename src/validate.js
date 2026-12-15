@@ -1,6 +1,35 @@
 function check(ok, msg) {
   if (!ok) throw Error(msg);
 }
+
+// Plot output is plain data. Only Matrix creates controls or handles input.
+export function validateGame(game) {
+  const text = (s, limit) =>
+    typeof s === "string" &&
+    s.length <= limit &&
+    !/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(s);
+  check(
+    game &&
+      typeof game === "object" &&
+      !Array.isArray(game) &&
+      Object.keys(game).every((k) => ["actions", "status", "walk"].includes(k)),
+    "play() may return only actions, status and walk",
+  );
+  const { actions = [], status = "", walk = true } = game;
+  check(
+    Array.isArray(actions) &&
+      actions.length <= 3 &&
+      actions.every((s) => text(s, 18) && s.trim() && s === s.trim()) &&
+      new Set(actions).size === actions.length,
+    "play() actions must be up to 3 unique labels of 1–18 characters",
+  );
+  check(
+    text(status, 96),
+    "play() status must be one line of up to 96 characters",
+  );
+  check(typeof walk === "boolean", "play() walk must be true or false");
+  return { actions, status, walk };
+}
 function vector(a, n, min, max) {
   check(
     Array.isArray(a) &&
@@ -35,6 +64,7 @@ function transformed(m, { min, max }) {
   return { min: lo, max: hi };
 }
 export function shapes(s) {
+  check(s.game === undefined || s.game === true, "Invalid game flag");
   check(
     typeof s.live === "boolean" &&
       Array.isArray(s.parts) &&

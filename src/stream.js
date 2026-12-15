@@ -1,6 +1,6 @@
 import * as T from "three";
 import { size } from "./config.js";
-import { shapes, validateFrame } from "./validate.js";
+import { shapes, validateFrame, validateGame } from "./validate.js";
 
 function renderPart(p) {
   const g = new T.BufferGeometry();
@@ -140,6 +140,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       const data = await (await fetch(p.snapshot)).json();
       if (disposed) return;
       p.boxes = shapes(data);
+      p.animate = data.live;
       p.lights = data.lights ?? [];
       p.hz = data.clickTone;
       p.positions = data.parts.map((part) =>
@@ -163,6 +164,8 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
     p.worker?.terminate();
     p.worker = null;
     p.busy = false;
+    p.click = null;
+    if (failed) p.session?.end();
     clearTimeout(p.timer);
     if (p.group) apply(p.group, p.static, p.positions);
     if (failed) {
@@ -177,16 +180,21 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
     p.worker = worker;
     p.busy = true;
     p.timer = setTimeout(() => stop(p, true), 12000);
-    worker.onerror = () => stop(p, true);
+    worker.onerror = () => {
+      if (worker === p.worker) stop(p, true);
+    };
     worker.onmessage = ({ data }) => {
       if (worker !== p.worker) return;
       clearTimeout(p.timer);
       try {
+        const game =
+          p.session && !Array.isArray(data) ? validateGame(data.game) : null;
         apply(
           p.group,
           validateFrame(data.frame ?? data, p.boxes, data.positions),
           data.positions,
         );
+        if (game) p.session.show(game);
         p.busy = false;
       } catch {
         stop(p, true);
@@ -209,7 +217,8 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
     }
     p.group = null;
   }
-  let last = -1000;
+  let last = -1000,
+    playing = null;
   return {
     keyboard: (values) => (keys = values),
     dispose() {
@@ -238,14 +247,27 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       return groups;
     },
     click(key, point) {
+      if (playing && playing.key !== key) return;
       const p = builds.find((p) => p.key === key);
       if (p?.group) note(p.hz);
       if (p?.worker) p.click = point.clone().sub(p.point).toArray();
     },
-    update(now, target, eye, onFoot = false) {
+    update(now, target, eye, onFoot = false, session = null) {
+      if (session !== playing) {
+        // Reset the previous guest on exit and start every game from a fresh build.
+        for (const p of builds) {
+          const next =
+            session?.key === p.key && p.game && p.program ? session : null;
+          if (p.session || next) stop(p);
+          p.session = next;
+        }
+        playing = session;
+        last = -1000;
+      }
       if (now - last > 300) {
         last = now;
-        for (const p of builds) p.dist = p.point.distanceTo(target);
+        for (const p of builds)
+          p.dist = p.session ? 0 : p.point.distanceTo(target);
         builds.sort((a, b) => a.dist - b.dist);
         lights.forEach((light, i) => {
           const focus = builds[0],
@@ -265,6 +287,10 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
         let bytes = small ? 10_000_000 : 24_000_000;
         let objects = small ? 420 : 900;
         for (const [i, p] of builds.entries()) {
+          if (p.session && (p.failed || p.paused)) {
+            p.session.end();
+            notify("Game unavailable. Returning to Walk.");
+          }
           const detail =
             i === 0 ||
             (onFoot && nearby(p.point, target)) ||
@@ -292,6 +318,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
           const run =
             !document.hidden &&
             p.program &&
+            (p.animate || p.session) &&
             !p.paused &&
             p.dist < 160 &&
             eye.distanceTo(p.point) < 575 &&
@@ -301,12 +328,19 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
         }
       }
       for (const p of builds)
-        if (p.worker && !p.busy && now - p.last >= 45) {
+        if (
+          p.worker &&
+          !p.busy &&
+          now - p.last >= 45 &&
+          (!p.session || p.session.pose)
+        ) {
           p.busy = true;
           p.timer = setTimeout(() => stop(p, true), 1200);
+          const d = Math.min(0.15, (now - p.last) / 1000);
           p.worker.postMessage({
             t: (now - p.start) / 1000,
-            d: Math.min(0.15, (now - p.last) / 1000),
+            d,
+            player: p.session?.read(d),
             click: p.click ?? null,
             keys: p === builds[0] ? keys : [],
           });

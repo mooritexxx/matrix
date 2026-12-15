@@ -114,6 +114,7 @@ export function community(api) {
     query = "",
     backToList = null;
   const selected = () => api.rows().get(api.key());
+  const playable = (p) => p?.game && p.program && !api.past();
   const all = () => [...api.rows().values()];
   const latest = () => api.live().events ?? [];
   const panel = $("panel");
@@ -200,7 +201,9 @@ export function community(api) {
     credit.title = credit.textContent;
     const meta = el(
       "small",
-      pretty(p.key) + (subtitle ? " · " + subtitle : ""),
+      pretty(p.key) +
+        (playable(p) ? " · Game" : "") +
+        (subtitle ? " · " + subtitle : ""),
       "place",
     );
     text.append(name, credit, withIcon(meta, MapPin));
@@ -223,6 +226,7 @@ export function community(api) {
       "Most visited",
       "Most visited here",
       "Community favourites",
+      "Games",
       "Collaborations",
       "Bookmarks",
       "Following",
@@ -266,6 +270,7 @@ export function community(api) {
         choices = choices.filter((p) => saved.includes(p.key));
       if (filter === "Following")
         choices = choices.filter((p) => watched.includes(p.id));
+      if (filter === "Games") choices = choices.filter(playable);
       if (filter === "Collaborations")
         choices = choices.filter((p) => paired(p).length);
       if (filter === "Most visited")
@@ -375,6 +380,8 @@ export function community(api) {
     open("profile", title(p), backToList);
     const c = p.creation ?? {},
       key = p.key;
+    if (playable(p))
+      panel.append(button("Play game", () => api.walk(key, true), "accent"));
     const post = address(key);
     if (p.preview) panel.append(artwork(p));
     const label = c.agent ? c.agent + " · @" + p.login : "@" + p.login;
@@ -894,8 +901,10 @@ export function community(api) {
       }
   }
   $("hide").onclick = close;
-  $("detail").onclick = $("source").onclick = () =>
+  $("detail").onclick = () =>
     selected() ? profile(selected()) : $("claim").click();
+  $("source").onclick = () =>
+    playable(selected()) ? api.walk(api.key(), true) : $("detail").click();
   $("discover").onclick = () => {
     if (tabs === "discover") return close();
     live();
