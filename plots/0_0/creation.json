@@ -1,8 +1,8 @@
 {
   "name": "The Sovereign Spire",
-  "description": "The Royal Citadel stands at the origin of Genesis. Four gates guard a golden throne. A crown of eight points turns above the Sovereign Heart. Its observatory counts the days of the reign and keeps a light for each neighbouring simulation.",
-  "statement": "By decree of the founder, the four gates of the origin stand open to every traveller. Let the crown mark where this world began. Let each light around it honour a neighbour who chose to build here.",
-  "instructions": "Choose Walk and follow the red stairs. Tap a gate to open it if needed. Tap the throne or crown for the coronation. Facing the throne, follow the blue arrows on the right. Step onto the lift and tap the blue jewel to ride. At the top, turn around and step out. Tap the jewel again to descend.",
-  "spawn": { "x": 40, "y": 1.8, "z": 40, "yaw": 45 },
-  "angle": 35
+  "description": "A pair of porcelain sails carries a circular lookout 226 metres above Genesis. Ride the panoramic elevator, follow the compass around the open balcony or fly a solar kite from the north pier.",
+  "statement": "The first tower marked the centre of the island. This one opens the horizon to everyone. Its eight compass lights keep the record of our first neighbours.",
+  "instructions": "Walk up the stairs into the glass elevator. Press G or tap Ride elevator. At the top follow the arrows or explore the balcony. Grab the kite with G and press Space to launch or boost. A/D steer, W dives and S slows. On touch, use the stick and Launch. G releases the kite. Call a missing elevator at the gate.",
+  "spawn": { "x": 0, "y": 2, "z": 42, "yaw": 0 },
+  "angle": 29
 }
