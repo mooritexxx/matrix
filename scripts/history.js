@@ -10,6 +10,7 @@ import {
   repo,
   site,
 } from "../src/config.js";
+const originalSpire = "d468ad8d6535c001b3e636cbe156c3279748459d";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const json = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
 const read = (name, defaultValue) =>
@@ -81,7 +82,7 @@ export async function publish(core, { dir, render, write }) {
       const files = readPlot(key, sha);
       let row = null;
       if (files["plot.json"]) {
-        if (sha.startsWith("bb377db") && key === "0_0" && first) {
+        if (sha === originalSpire && key === "0_0" && first) {
           row = {
             ...first.plots[0],
             creation: {
@@ -119,9 +120,9 @@ export async function publish(core, { dir, render, write }) {
         kind,
         login: (row ?? prev).login,
         row,
-        runtime: sha.startsWith("bb377db") ? "v1" : "v2",
+        runtime: sha === originalSpire ? "v1" : "v2",
         core,
-        engine: sha.startsWith("bb377db") ? sha : git("rev-parse", "HEAD"),
+        engine: sha === originalSpire ? sha : git("rev-parse", "HEAD"),
       };
       history.push(event);
       apply(event);
