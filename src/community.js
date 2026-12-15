@@ -461,6 +461,7 @@ export function community(api) {
         el("h3", "Visit this creation"),
         group(
           "tags",
+          ...(api.past() ? [] : [button("Walk here", () => api.walk(key))]),
           button("Frame build", () => {
             close();
             api.frame(p);

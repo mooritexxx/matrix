@@ -57,7 +57,12 @@
       <div id="toolbar" class="glass">
         <div id="modes" role="group" aria-label="View">
           <button id="explore" title="Explore" aria-pressed="false">
-            <i data-lucide="compass"></i>Explore
+            <span class="explore-label"
+              ><i data-lucide="compass"></i>Explore</span
+            >
+            <span class="walk-only exit-label"
+              ><i data-lucide="log-out"></i>Exit<span> Walk</span></span
+            >
           </button>
           <button id="walk" title="Walk" aria-pressed="false">
             <i data-lucide="footprints"></i>Walk
@@ -68,7 +73,23 @@
             title="Map"
             aria-pressed="false"
           >
-            <i data-lucide="map"></i>Map
+            <i data-lucide="map"></i><span>Map</span>
+          </button>
+          <button
+            id="walkReset"
+            class="walk-only"
+            aria-label="Return to plot entrance"
+            title="Return to entrance (R)"
+          >
+            <i data-lucide="rotate-ccw"></i>
+          </button>
+          <button
+            id="walkOptions"
+            class="walk-only"
+            aria-label="Walk controls and settings"
+            title="Controls and settings (?)"
+          >
+            <i data-lucide="sliders-horizontal"></i>
           </button>
         </div>
         <div id="library" role="group" aria-label="World">
@@ -140,10 +161,133 @@
       hidden
     ></div>
     <div id="move" hidden>
-      <button id="backward" aria-label="Walk back">↓</button>
-      <button id="forward" aria-label="Walk forward">↑</button>
-      <button id="jump" title="Jump (Space)">Jump</button>
+      <button id="walkPlace" class="glass">
+        <img src="/mark.svg" alt="" width="30" height="30" />
+        <span aria-live="polite"
+          ><strong id="walkTitle"></strong><small id="walkBy"></small
+        ></span>
+        <i data-lucide="info"></i>
+      </button>
+      <button
+        id="walkRadar"
+        class="glass"
+        title="Open island map (M)"
+        aria-label="Open island map"
+      >
+        <canvas
+          width="300"
+          height="300"
+          aria-hidden="true"
+          id="walkGrid"
+        ></canvas>
+        <span><b id="bearing"></b><span id="altitude"></span></span>
+      </button>
+      <div id="walkDock" class="glass">
+        <button
+          id="autoWalk"
+          aria-pressed="false"
+          title="Toggle automatic walking (F)"
+        >
+          <i data-lucide="footprints"></i><span>Auto-walk</span><kbd>F</kbd>
+        </button>
+        <button
+          id="walkRun"
+          aria-pressed="false"
+          title="Toggle run or hold Shift"
+        >
+          <i data-lucide="chevrons-up"></i><span>Run</span><kbd>Shift</kbd>
+        </button>
+        <button id="jump" title="Jump (Space)">
+          <i data-lucide="move-up"></i><span>Jump</span><kbd>Space</kbd>
+        </button>
+        <button
+          id="mouseLook"
+          aria-label="Toggle mouse look"
+          aria-pressed="false"
+          title="Free mouse look (L)"
+        >
+          <i data-lucide="mouse"></i><span>Mouse look</span>
+        </button>
+      </div>
+      <div id="stick" aria-hidden="true">
+        <i data-lucide="chevron-up"></i><i data-lucide="chevron-right"></i>
+        <i data-lucide="chevron-down"></i><i data-lucide="chevron-left"></i>
+        <span id="thumb"></span>
+      </div>
+      <button id="walkNext" class="glass" title="Visit the next build (N)">
+        <img id="walkArt" alt="" hidden />
+        <span><small>Next build</small><strong id="walkDest"></strong></span>
+        <i data-lucide="arrow-right"></i>
+      </button>
+      <div id="walkHint" class="glass" role="status" hidden></div>
+      <div id="walkAim" hidden></div>
+      <button
+        id="restoreView"
+        class="glass"
+        title="Show controls (H)"
+        aria-label="Show controls"
+      >
+        <i data-lucide="eye"></i>
+      </button>
     </div>
+    <dialog id="walkSettings" class="glass" aria-labelledby="walkHeading">
+      <div class="line">
+        <h2 id="walkHeading">Walk controls</h2>
+        <button id="settingsClose" aria-label="Close controls">
+          <i data-lucide="x"></i>
+        </button>
+      </div>
+      <p id="lookGuide">Drag to look around. Click a creation to interact.</p>
+      <dl id="walkKeys">
+        <dt>Move</dt>
+        <dd>WASD or arrows</dd>
+        <dt>Turn · Look up / down</dt>
+        <dd>Q / E · PgUp / PgDn</dd>
+        <dt>Plot info · Interact ahead</dt>
+        <dd>I · Enter</dd>
+        <dt>Run · Jump</dt>
+        <dd>Shift · Space</dd>
+        <dt>Auto-walk · Mouse look</dt>
+        <dd>F · L</dd>
+        <dt>Map · Next build</dt>
+        <dd>M · N</dd>
+        <dt>Return to entrance</dt>
+        <dd>R</dd>
+        <dt>Hide controls · Exit</dt>
+        <dd>H · Esc</dd>
+      </dl>
+      <label for="lookSpeed"
+        >Look sensitivity <output id="lookValue"></output
+      ></label>
+      <input
+        type="range"
+        id="lookSpeed"
+        min="30"
+        max="200"
+        step="5"
+        value="100"
+      />
+      <label for="walkFov">Field of view <output id="fovValue"></output></label>
+      <input type="range" id="walkFov" min="50" max="90" value="70" />
+      <button id="walkLink" class="accent">
+        <i data-lucide="link"></i><span>Copy walk link</span>
+      </button>
+      <input
+        type="text"
+        id="walkAddress"
+        aria-label="Walk link"
+        readonly
+        hidden
+      />
+      <div class="line walk-actions">
+        <button id="hideView">
+          <i data-lucide="eye-off"></i>Hide controls
+        </button>
+        <button id="walkScreen">
+          <i data-lucide="maximize"></i><span>Full screen</span>
+        </button>
+      </div>
+    </dialog>
     <section id="replay" class="glass" hidden>
       <div class="line">
         <button id="play">Play</button><strong id="date"></strong
@@ -242,9 +386,9 @@
           Select the map to see all plots.
         </p>
         <p>
-          In Walk, drag to look and hold WASD or the arrows to move. Steps and
-          ramps work automatically. Hold Shift to run. Press Space or tap Jump
-          to clear a ledge.
+          In Walk, drag to look and use WASD, arrows or the touch stick to move.
+          Hold Shift to run and press Space to jump. Use the map or Next build
+          to travel. Open Walk controls to adjust the camera.
         </p>
         <p>
           Live creations run locally while you’re nearby. Click one to interact

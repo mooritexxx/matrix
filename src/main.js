@@ -1,5 +1,6 @@
 import "./style.css";
 import "./evolution.css";
+import "./walk.css";
 import { community } from "./community";
 import { title, day, island, islandName, locationKey, pretty } from "./config";
 import {
@@ -7,6 +8,21 @@ import {
   ArrowLeft,
   Compass,
   Footprints,
+  LogOut,
+  RotateCcw,
+  SlidersHorizontal,
+  Info,
+  ChevronsUp,
+  MoveUp,
+  Link,
+  Mouse,
+  ChevronUp,
+  ChevronRight,
+  ChevronDown,
+  ChevronLeft,
+  Eye,
+  EyeOff,
+  Maximize,
   LayoutGrid,
   History,
   Activity,
@@ -30,8 +46,7 @@ import {
 import { coords, repo, site, founder, size, radius } from "./config";
 import { landscape } from "./land";
 import { stream } from "./stream";
-import { Walker, entrance } from "./walk";
-import { physics } from "./physics";
+import { walkControls } from "./walk-controls";
 const $ = (s) => document.getElementById(s);
 createIcons({
   icons: {
@@ -39,6 +54,21 @@ createIcons({
     ArrowLeft,
     Compass,
     Footprints,
+    LogOut,
+    RotateCcw,
+    SlidersHorizontal,
+    Info,
+    ChevronsUp,
+    MoveUp,
+    Link,
+    Mouse,
+    ChevronUp,
+    ChevronRight,
+    ChevronDown,
+    ChevronLeft,
+    Eye,
+    EyeOff,
+    Maximize,
     LayoutGrid,
     History,
     Activity,
@@ -100,8 +130,11 @@ async function main() {
     historic = false,
     data = manifest.plots;
   const capture = new URLSearchParams(location.search).has("capture");
+  const directWalk =
+    !capture && new URLSearchParams(location.search).get("walk") === "1";
   let welcome =
     !capture &&
+    !directWalk &&
     !location.hash &&
     !location.pathname.startsWith("/plot/") &&
     !new URLSearchParams(location.search).has("mobile");
@@ -109,11 +142,7 @@ async function main() {
     welcome = welcome && !localStorage.getItem("entered");
   } catch {}
   let walking = false,
-    walker,
-    jump = false,
-    yaw = 0,
-    pitch = 0,
-    move = 0,
+    previousOrbit,
     interacting = false,
     recording = false;
   let audio;
@@ -245,6 +274,7 @@ async function main() {
     $("claim").hidden = !!row || historic;
     $("detail").disabled = historic && !row;
     history.replaceState(null, "", "#" + x + "," + z);
+    if (walking) foot.refresh(key, claimed);
     if (focus) {
       if (!historic && row?.snapshot) reader?.mark(key);
       if (!walking) destination = pos.clone();
@@ -295,26 +325,48 @@ async function main() {
     $("walk").setAttribute("aria-pressed", String(walking));
     $("explore").setAttribute("aria-pressed", String(!walking && !overview));
     $("move").hidden = !walking;
+    document.body.classList.toggle("walking", walking);
+    $("explore").title = walking ? "Exit Walk (Esc)" : "Explore";
+    $("map").title = walking ? "Travel to a plot (M)" : "Map";
     controls.enabled = !(walking || welcome || overview || recording);
     select.visible = !walking && !welcome && !capture && !recording;
   }
   function setOverview(b) {
     overview = b;
     $("atlas").hidden = !b;
+    if (walking) {
+      clearMovement();
+      if (!b) canvas.focus({ preventScroll: true });
+    }
     if (b) reader.atlas(zone);
     modes();
+  }
+  function walkURL(value) {
+    const url = new URL(location.href);
+    if (value) url.searchParams.set("walk", "1");
+    else url.searchParams.delete("walk");
+    history.replaceState(null, "", url);
   }
   function explore() {
     setOverview(false);
     if (walking) {
       walking = false;
-      walker = null;
+      walkURL(false);
+      foot.exit();
       clearMovement();
       camera.near = 1;
       camera.fov = 49;
       resize();
-      home();
-      choose(current);
+      controls.target.copy(previousOrbit.target);
+      camera.position.copy(previousOrbit.position);
+      if (previousOrbit.key !== current) {
+        camera.position.sub(controls.target).add(select.position);
+        controls.target.copy(select.position);
+      }
+      controls.update();
+      if (previousOrbit.destination && previousOrbit.key === current)
+        destination = previousOrbit.destination;
+      previousOrbit = null;
     }
     modes();
   }
@@ -332,55 +384,46 @@ async function main() {
   };
   $("map").onclick = () => {
     reader.returnToLive();
-    if (walking) explore();
     setOverview(!overview);
   };
-  $("walk").onclick = () => {
-    reader.returnToLive();
-    if (walking) {
-      explore();
-      return;
-    }
+  const foot = walkControls({
+    canvas,
+    camera,
+    notify,
+    clearKeys: () => held.clear(),
+    select: (key) => choose(globalKey(key), false),
+    visit: walkAt,
+    activate: (x, y) => clickScene({ clientX: x, clientY: y }),
+  });
+  function walkAt(key) {
     setOverview(false);
     reader.close();
+    if (!walking) {
+      walkURL(true);
+      previousOrbit = {
+        key: current,
+        position: camera.position.clone(),
+        target: controls.target.clone(),
+        destination,
+      };
+    }
+    if (key !== current) choose(key);
     destination = null;
     interacting = false;
     plots.keyboard([]);
     clearMovement();
     walking = true;
-    const entry = entrance(select.position, claimed.get(current)?.creation);
-    walker = new Walker(entry.x, entry.z, entry.y);
-    camera.position.copy(walker.eye);
-    controls.target.copy(walker.feet);
-    yaw = entry.yaw;
-    pitch = 0.11;
-    camera.near = 0.08;
-    camera.fov = 68;
-    canvas.focus({ preventScroll: true });
+    hover.visible = false;
+    foot.enter(select.position, current, claimed);
+    controls.target.set(camera.position.x, 0, camera.position.z);
     resize();
     modes();
-    notify(
-      matchMedia("(pointer: coarse)").matches
-        ? "Drag to look. Hold the arrows to walk. Tap Jump for ledges."
-        : "WASD or arrows to walk · Shift to run · Space to jump",
-    );
-  };
-  $("jump").onpointerdown = () => {
-    jump = true;
-  };
-  $("jump").onclick = (e) => {
-    if (e.detail === 0) jump = true;
-  };
-  for (const [id, v] of [
-    ["forward", 1],
-    ["backward", -1],
-  ]) {
-    $(id).onpointerdown = (e) => {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      move = v;
-    };
-    $(id).onlostpointercapture = () => (move = 0);
   }
+  $("walk").onclick = () => {
+    reader.returnToLive();
+    if (walking) explore();
+    else walkAt(current);
+  };
   function overviewCamera(point, height, angle = 32, dist = 210) {
     controls.target.copy(point);
     controls.target.y = height;
@@ -504,7 +547,9 @@ async function main() {
     live: () => manifest,
     rows: () => claimed,
     notify,
+    walk: walkAt,
     focus: (key) => {
+      if (walking && overview) return walkAt(key);
       explore();
       choose(key);
     },
@@ -560,21 +605,14 @@ async function main() {
     );
     return ray.intersectObjects(objects, false)[0];
   }
-  let down, lastPointer;
+  let down;
   canvas.onpointerdown = (e) => {
     destination = null;
-    down = lastPointer = [e.clientX, e.clientY];
+    if (walking) return foot.startDrag(e);
+    down = [e.clientX, e.clientY];
   };
   canvas.onpointermove = (e) => {
-    if (walking && lastPointer && e.buttons) {
-      yaw -= (e.clientX - lastPointer[0]) * 0.005;
-      pitch = T.MathUtils.clamp(
-        pitch - (e.clientY - lastPointer[1]) * 0.005,
-        -1.45,
-        1.45,
-      );
-      lastPointer = [e.clientX, e.clientY];
-    }
+    if (walking) return foot.look(e);
     const o = !e.buttons && e.pointerType === "mouse" && hit(e, feet)?.object;
     hover.visible = !walking && !!o && globalKey(o.userData.key) !== current;
     if (hover.visible) {
@@ -584,8 +622,15 @@ async function main() {
   };
   canvas.onpointerleave = () => (hover.visible = false);
   canvas.onclick = (e) => {
-    if (!down || Math.hypot(down[0] - e.clientX, down[1] - e.clientY) > 5)
+    if (
+      walking ||
+      !down ||
+      Math.hypot(down[0] - e.clientX, down[1] - e.clientY) > 5
+    )
       return;
+    clickScene(e);
+  };
+  function clickScene(e) {
     const h = hit(
       e,
       plots
@@ -595,25 +640,25 @@ async function main() {
     );
     if (h) {
       const key = h.object.parent.userData.key;
-      choose(globalKey(key));
+      if (!walking) choose(globalKey(key));
       plots.click(key, h.point);
-    } else {
+    } else if (!walking) {
       const tile = hit(e, feet)?.object;
       if (tile) choose(globalKey(tile.userData.key));
     }
     hover.visible = false;
-  };
+  }
   const held = new Set();
   function clearMovement() {
     held.clear();
-    move = 0;
-    jump = false;
+    if (walking) foot.stop();
   }
   document.addEventListener("visibilitychange", () => {
     if (document.hidden) clearMovement();
   });
   window.onkeydown = (e) => {
     if ($("modal").open || $("comparison")?.open) return;
+    if (walking && foot.key(e)) return;
     if (e.key === "Escape") {
       if (reader.dismiss()) return;
       reader.close();
@@ -622,12 +667,6 @@ async function main() {
       explore();
     }
     if (e.target.matches("input, select, textarea")) return;
-    if (walking && e.key === " " && !e.target.closest("button, a")) {
-      e.preventDefault();
-      if (!e.repeat) jump = true;
-      return;
-    }
-    if (walking && e.key.startsWith("Arrow")) e.preventDefault();
     if (
       interacting &&
       ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)
@@ -678,7 +717,8 @@ async function main() {
   } catch {
     choose("0_0");
   }
-  if (welcome) welcomeMode(true);
+  if (directWalk) walkAt(current);
+  else if (welcome) welcomeMode(true);
   else if (route && claimed.has(key)) $("detail").click();
   modes();
   let fixed = false;
@@ -753,23 +793,7 @@ async function main() {
           : Math.max(270, 365 / camera.aspect),
       );
     } else if (walking) {
-      const groups = plots.walkingSurfaces(walker.feet);
-      if (groups && !$("modal").open && !$("comparison")?.open) {
-        p.set(
-          Number(held.has("d") || held.has("arrowright")) -
-            Number(held.has("a") || held.has("arrowleft")),
-          0,
-          Number(held.has("s") || held.has("arrowdown")) -
-            Number(held.has("w") || held.has("arrowup")) -
-            move,
-        ).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
-        p.normalize().multiplyScalar(
-          held.has("shift") ? physics.runSpeed : physics.walkSpeed,
-        );
-        camera.position.copy(walker.update(groups, p, delta, jump));
-        jump = false;
-      }
-      camera.rotation.set(pitch, yaw, 0, "YXZ");
+      foot.update(plots, held, delta);
       controls.target.set(camera.position.x, 0, camera.position.z);
     } else if (!recording) {
       prev.copy(controls.target);

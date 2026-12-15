@@ -174,6 +174,32 @@ try {
   await page.click("#map");
   assert.equal(await page.locator(".grid button").count(), 81);
   await review("Map", [...bar, "#atlas"]);
+  await page.click("#walk");
+  const controls = [
+    "#walkPlace",
+    "#toolbar",
+    "#walkDock",
+    "#walkNext",
+    "#walkRadar",
+    "#stick",
+    "#walkHint",
+  ];
+  const walkSizes = [
+    ...sizes,
+    [1141, 670],
+    [865, 660],
+    [682, 390],
+    [600, 380],
+    [568, 320],
+    [375, 667],
+  ];
+  await review("Walk", controls, walkSizes);
+  await page.click("#walkNext");
+  await review("Walk long title", controls, walkSizes);
+  await page.click("#map");
+  await review("Walk map", ["#toolbar", "#atlas"], walkSizes);
+  await page.keyboard.press("Escape");
+  await page.click("#explore");
   assert.deepEqual(errors, []);
   assert.deepEqual(failures, []);
   console.log(
