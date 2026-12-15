@@ -8,6 +8,12 @@ const TAU = Math.PI * 2;
 const SEA = 1.2;
 const PIER = Math.atan2(0.825, -0.565); // yaw of the pier / door direction
 const PD = [0.825, -0.565];
+const LA = 1.32, LR = 6.0, LX = Math.cos(LA) * LR, LZ = Math.sin(LA) * LR, LBOT = 8.22, LTOP = 39.92;
+const UX = Math.cos(LA), UZ = Math.sin(LA), VX = -Math.sin(LA), VZ = Math.cos(LA);
+const CBP = [UX * 4.2 + VX * 3.0, 9.17, UZ * 4.2 + VZ * 3.0], CTP = [UX * 3.2 - VX * 1.9, 40.87, UZ * 3.2 - VZ * 1.9];
+let car, liftPad, callB, callT, ly = LBOT, lt = LBOT, lv = 0, lopen = 1, nearV = false;
+const pass = (o) => { o.userData.collision = 'passable'; return o; };
+const markPass = (g) => { g.traverse((o) => { if (o.isMesh || o.isPoints) o.userData.collision = 'passable'; }); return g; };
 
 const sstep = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const mixv = (a, b, t) => { const k = Math.min(1, Math.max(0, t)); return a.map((v, i) => v + (b[i] - v) * k); };
@@ -18,7 +24,14 @@ function ground(x, z) {
   const r = Math.hypot(x, z);
   const base = 7.2 * (1 - sstep(4, 16.5, r));
   const n = (Math.sin(x * 0.71 + 1.3) * Math.cos(z * 0.63 - 0.4) * 0.55 + Math.sin(x * 1.9 + z * 1.4 + 2) * 0.28 + Math.cos(z * 2.3 - x * 0.8) * 0.17) * sstep(3, 8, r);
-  return Math.max(0.05, 0.2 + base + n - sstep(14, 17.5, r) * 1.2);
+  let y = 0.2 + base + n - sstep(14, 17.5, r) * 1.2;
+  // a gentle carved ramp from the pier up to the plinth along the pier line
+  const along = x * 0.825 + z * -0.565, lat = Math.abs(-x * -0.565 + z * 0.825);
+  if (along > 6.5 && lat < 4) {
+    const hp = Math.min(8, along >= 13 ? 2.1 : 2.1 + ((13 - along) / 5.4) * 4.2);
+    y += (hp - y) * (1 - sstep(1.8, 3.8, lat));
+  }
+  return Math.max(0.05, y);
 }
 
 const _m = new THREE.Matrix4(), _q = new THREE.Quaternion(), _p = new THREE.Vector3(), _s = new THREE.Vector3(), _e = new THREE.Euler(), _c = new THREE.Color();
@@ -41,9 +54,9 @@ function mesh(geo, mat, x = 0, y = 0, z = 0) { const o = new THREE.Mesh(geo, mat
 
 // ---------- palettes (cycled with Space) ----------
 const PAL = [
-  { sea: 0x1d8791, beam: 0xffd9a0, orb: 0xffb65e, aur: 0x6ff2c4, star: 0xfff2d6, rune: 0xffcf8a },
-  { sea: 0x1b4f9a, beam: 0xbdf3ff, orb: 0x7ff6dd, aur: 0xb48aff, star: 0xdff0ff, rune: 0x9fe8ff },
-  { sea: 0x7a2f45, beam: 0xffa078, orb: 0xff6f8f, aur: 0xffc15e, star: 0xffe3d0, rune: 0xff9f7a },
+  { sea: 0x1f9aa6, beam: 0xffe3a8, orb: 0xffb65e, aur: 0x6ff2c4, star: 0xfff2d6, rune: 0xffcf8a },
+  { sea: 0x2563c4, beam: 0xc8f6ff, orb: 0x7ff6dd, aur: 0xb48aff, star: 0xdff0ff, rune: 0x9fe8ff },
+  { sea: 0xa13a58, beam: 0xffa078, orb: 0xff6f8f, aur: 0xffc15e, star: 0xffe3d0, rune: 0xff9f7a },
 ];
 const cur = {}, tgt = {};
 for (const k of Object.keys(PAL[0])) { cur[k] = new THREE.Color(PAL[0][k]); tgt[k] = new THREE.Color(PAL[0][k]); }
@@ -87,7 +100,7 @@ function terrainMesh() {
 }
 
 function waterMesh() {
-  const pts = [], R = 44.4, K = 24;
+  const pts = [], R = 44.9, K = 24;
   for (let i = 0; i <= K; i++) pts.push(new THREE.Vector2((i / K) * R, SEA));
   const g = new THREE.LatheGeometry(pts, 128);
   const n = g.attributes.position.count, nor = new Float32Array(n * 3), col = new Float32Array(n * 3);
@@ -95,14 +108,14 @@ function waterMesh() {
     const x = g.attributes.position.getX(v), z = g.attributes.position.getZ(v), r = Math.hypot(x, z);
     nor[v * 3 + 1] = 1;
     const shallow = 1 - sstep(16, 30, r), edge = sstep(38, 44.4, r);
-    const k = Math.min(0.99, 0.45 + shallow * 0.45 + edge * 0.1 + 0.04 * Math.sin(x * 0.4) * Math.cos(z * 0.35));
+    const k = Math.min(0.99, 0.55 + shallow * 0.4 + edge * 0.05 + 0.04 * Math.sin(x * 0.4) * Math.cos(z * 0.35));
     col[v * 3] = k * (0.8 + shallow * 0.2); col[v * 3 + 1] = k; col[v * 3 + 2] = k;
   }
   g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
   g.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  const m = std(PAL[0].sea, 0.18, 0.2, { vertexColors: true, emissive: 0x06303a });
+  const m = std(PAL[0].sea, 0.3, 0.0, { vertexColors: true, emissive: 0x0b4f5c });
   G.sea.push(m);
-  return new THREE.Mesh(g, m);
+  const wm = new THREE.Mesh(g, m); wm.name = 'Quiet sea (wadeable)'; wm.userData.collision = 'passable'; return wm;
 }
 
 function ringBand(radius, tube, tilt, ticks) {
@@ -139,7 +152,7 @@ export function build(world) {
   root.add(mesh(new THREE.CylinderGeometry(48.5, 48.5, 3.0, 160, 1, true), std(0xaaa291, 0.9), 0, 1.5, 0));
   const top = new THREE.RingGeometry(45.6, 48.5, 160); top.rotateX(-Math.PI / 2);
   root.add(mesh(top, stone, 0, 3.0, 0));
-  root.add(mesh(new THREE.CylinderGeometry(45.6, 44.2, 1.9, 160, 1, true), std(0x8d8676, 0.9), 0, 2.05, 0));
+  root.add(mesh(new THREE.CylinderGeometry(45.6, 44.6, 1.9, 160, 1, true), std(0x8d8676, 0.9), 0, 2.05, 0));
   const inlay = new THREE.RingGeometry(45.75, 45.95, 160); inlay.rotateX(-Math.PI / 2);
   const inlayMat = bas(PAL[0].rune); G.rune.push(inlayMat);
   root.add(mesh(inlay, inlayMat, 0, 3.02, 0));
@@ -156,22 +169,27 @@ export function build(world) {
 
   // ===== sea, island =====
   root.add(waterMesh());
+  // an invisible seabed and wall: visitors wade knee-deep, and the rim bounds the walk
+  const bedG = new THREE.CircleGeometry(44.2, 64); bedG.rotateX(-Math.PI / 2);
+  const bed = new THREE.Mesh(bedG, bas(0x000000, 0)); bed.position.y = 0.35; bed.name = 'Seabed (invisible, solid)'; bed.userData.collision = 'solid'; root.add(bed);
+  const wallG = new THREE.CylinderGeometry(44.3, 44.3, 8, 64, 1, true);
+  const wall = new THREE.Mesh(wallG, bas(0x000000, 0)); wall.position.y = 4; wall.name = 'Sea wall (invisible, solid)'; wall.userData.collision = 'solid'; root.add(wall);
   root.add(terrainMesh());
 
   // ===== lighthouse =====
   const y0 = ground(0, 0);
   const rAt = (y) => 4.0 - ((y - 8.2) / 31) * 1.5;
-  root.add(mesh(new THREE.CylinderGeometry(5.4, 6.4, 2.4, 40), std(0x8c867a, 0.9), 0, y0 - 0.4, 0));
-  const bandCols = [0xf2eadb, 0xb4543a, 0xf2eadb, 0xb4543a, 0xf2eadb];
+  root.add(mesh(new THREE.CylinderGeometry(5.5, 7.6, 1.9, 48), std(0x9a9486, 0.9), 0, 7.25, 0));
+  const bandCols = [0xf7f0e2, 0xc2432b, 0xf7f0e2, 0xc2432b, 0xf7f0e2];
   for (let i = 0; i < 5; i++) {
     const yb = 8.2 + i * 6.2, yt = yb + 6.2;
     root.add(mesh(new THREE.CylinderGeometry(rAt(yt), rAt(yb), 6.22, 40), std(bandCols[i], 0.75), 0, yb + 3.1, 0));
   }
   root.add(mesh(new THREE.CylinderGeometry(4.2, 3.4, 0.7, 40), std(0x2b3447, 0.6, 0.3), 0, 39.55, 0));
-  const rail = new THREE.TorusGeometry(3.9, 0.09, 8, 64); rail.rotateX(Math.PI / 2);
+  const rail = new THREE.TorusGeometry(3.9, 0.09, 8, 64, TAU - 1.2); rail.rotateX(Math.PI / 2); rail.rotateY(-(LA + 0.6));
   root.add(mesh(rail, std(0xc8a050, 0.35, 0.9), 0, 40.6, 0));
   const posts = [];
-  for (let i = 0; i < 28; i++) { const a = (i / 28) * TAU; posts.push({ p: [Math.cos(a) * 3.9, 40.1, Math.sin(a) * 3.9] }); }
+  for (let i = 0; i < 28; i++) { const a = (i / 28) * TAU; let d = Math.abs(a - LA); d = Math.min(d, TAU - d); if (d > 0.62) posts.push({ p: [Math.cos(a) * 3.9, 40.1, Math.sin(a) * 3.9] }); }
   root.add(inst(new THREE.CylinderGeometry(0.06, 0.06, 1.0, 6), std(0xc8a050, 0.35, 0.9), posts));
   glassMat = bas(0xcff6ff, 0.28);
   root.add(mesh(new THREE.CylinderGeometry(2.0, 2.0, 4.0, 24, 1, true), glassMat, 0, 41.9, 0));
@@ -201,17 +219,42 @@ export function build(world) {
   root.add(inst(new THREE.BoxGeometry(0.75, 1.35, 0.2), std(0x2b3447, 0.6), wf));
   root.add(inst(new THREE.BoxGeometry(0.5, 1.05, 0.1), bas(0xffd9a0), wg));
 
+  // ===== external lift to the lantern gallery =====
+  car = new THREE.Group(); car.position.set(LX, LBOT, LZ); root.add(car);
+  const floor = mesh(new THREE.CylinderGeometry(2.3, 2.3, 0.3, 40), std(0x2b3447, 0.5, 0.6), 0, -0.15, 0); floor.name = 'Lift floor'; car.add(floor);
+  const edge = new THREE.TorusGeometry(2.3, 0.07, 8, 48); edge.rotateX(Math.PI / 2);
+  car.add(pass(mesh(edge, std(0xc8a050, 0.3, 0.9), 0, 0.02, 0)));
+  const cp = [];
+  for (let i = 0; i < 6; i++) { const a = (i / 6) * TAU + 0.5; cp.push({ p: [Math.cos(a) * 2.2, 1.4, Math.sin(a) * 2.2] }); }
+  car.add(pass(inst(new THREE.CylinderGeometry(0.05, 0.05, 2.8, 6), std(0xc8a050, 0.3, 0.9), cp)));
+  const crown = new THREE.TorusGeometry(2.2, 0.06, 8, 48); crown.rotateX(Math.PI / 2);
+  car.add(pass(mesh(crown, std(0xc8a050, 0.3, 0.9), 0, 2.8, 0)));
+  const padM = bas(0xffe3a8); G.rune.push(padM);
+  liftPad = mesh(new THREE.CylinderGeometry(0.75, 0.75, 0.05, 24), padM, 0, 0.03, 0); liftPad.name = 'Lighthouse lift'; liftPad.userData.walkAction = 'lift'; pass(liftPad); car.add(liftPad);
+  const mkCall = (p, nm) => {
+    const g = new THREE.Group(); root.add(g);
+    g.add(pass(mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.95, 8), std(0x2b3447, 0.5, 0.6), p[0], p[1] - 0.5, p[2])));
+    const m = bas(0xffe3a8); G.rune.push(m);
+    const b = mesh(new THREE.SphereGeometry(0.24, 14, 10), m, p[0], p[1], p[2]); b.name = nm; b.userData.walkAction = 'call'; pass(b); g.add(b); return b;
+  };
+  callB = mkCall(CBP, 'Call lift (plinth)'); callT = mkCall(CTP, 'Call lift (gallery)');
+  const guideG = new THREE.CylinderGeometry(0.1, 0.1, 33, 8);
+  for (const sd of [-1.7, 1.7]) root.add(pass(mesh(guideG, std(0x7a5a2b, 0.5, 0.8), UX * 8.6 + VX * sd, 24.5, UZ * 8.6 + VZ * sd)));
+
   // beams
   beamPivot = new THREE.Group(); beamPivot.position.set(0, 41.9, 0); root.add(beamPivot);
-  const cg = new THREE.ConeGeometry(3.4, 40, 18, 1, true); cg.rotateX(-Math.PI / 2); cg.translate(0, 0, 20);
+  const cg = new THREE.ConeGeometry(4.6, 40, 18, 1, true); cg.rotateX(-Math.PI / 2); cg.translate(0, 0, 20);
+  const ig = new THREE.ConeGeometry(2.0, 42, 14, 1, true); ig.rotateX(-Math.PI / 2); ig.translate(0, 0, 21);
   for (let k = 0; k < 2; k++) {
-    const bm = bas(PAL[0].beam, 0.2); G.beam.push(bm); beamMats.push(bm);
+    const bm = bas(PAL[0].beam, 0.3); G.beam.push(bm); beamMats.push([bm, 0.3]);
     const b = new THREE.Mesh(cg, bm); b.rotation.set(0.08, k * Math.PI, 0); beamPivot.add(b);
+    const im = bas(PAL[0].beam, 0.42); G.beam.push(im); beamMats.push([im, 0.42]);
+    const b2 = new THREE.Mesh(ig, im); b2.rotation.set(0.08, k * Math.PI, 0); beamPivot.add(b2);
   }
   // signal column
-  const cm = bas(PAL[0].beam, 0.06); G.beam.push(cm); column = cm;
+  const cm = bas(PAL[0].beam, 0.12); G.beam.push(cm); column = cm;
   root.add(mesh(new THREE.CylinderGeometry(0.9, 1.5, 160, 20, 1, true), cm, 0, 128, 0));
-  const cc = bas(PAL[0].beam, 0.3); G.beam.push(cc); columnCore = cc;
+  const cc = bas(PAL[0].beam, 0.5); G.beam.push(cc); columnCore = cc;
   root.add(mesh(new THREE.CylinderGeometry(0.1, 0.1, 160, 8), cc, 0, 128, 0));
   const sigGeo = new THREE.TorusGeometry(1, 0.05, 6, 40); sigGeo.rotateX(Math.PI / 2);
   for (let i = 0; i < 3; i++) { const sm = bas(PAL[0].beam, 0.5); G.beam.push(sm); const o = new THREE.Mesh(sigGeo, sm); signals.push(o); root.add(o); }
@@ -235,7 +278,7 @@ export function build(world) {
   const greens = [0x2f5d3a, 0x3b6e43, 0x28503a, 0x4a7a44];
   for (let n = 0, k = 0; n < 400 && k < 16; n++) {
     const r = 6.2 + rand() * 7.5, a = rand() * TAU, x = Math.cos(a) * r, z = Math.sin(a) * r, g = ground(x, z);
-    if (g < 2.7 || !farFromPath(x, z) || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3.4) continue;
+    if (g < 2.7 || !farFromPath(x, z) || Math.hypot(x - LX, z - LZ) < 9 || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3.4) continue;
     const h = 3.8 + rand() * 2.0, w = 0.8 + rand() * 0.5;
     trunks.push({ p: [x, g + 0.6, z] });
     cones.push({ p: [x, g + 1.0 + h / 2, z], s: [w, h, w], c: greens[k % 4] });
@@ -247,17 +290,17 @@ export function build(world) {
   const flc = [0xffd1dc, 0xfff3b0, 0xffffff, 0xc9b6ff];
   for (let n = 0, k = 0; n < 300 && k < 22; n++) {
     const r = 5 + rand() * 9, a = rand() * TAU, x = Math.cos(a) * r, z = Math.sin(a) * r, g = ground(x, z);
-    if (g < 2.4 || !farFromPath(x, z) || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3.4) continue;
+    if (g < 2.4 || !farFromPath(x, z) || Math.hypot(x - LX, z - LZ) < 9 || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3.4) continue;
     const s = 0.7 + rand() * 0.8;
     bushes.push({ p: [x, g + 0.25, z], s: [s * 1.2, s * 0.75, s], c: [0x58824a, 0x6a8f4c, 0x44703f][k % 3] }); k++;
   }
-  root.add(inst(new THREE.IcosahedronGeometry(1, 1), std(0xffffff, 0.9, 0, { flatShading: true }), bushes, true));
+  root.add(pass(inst(new THREE.IcosahedronGeometry(1, 1), std(0xffffff, 0.9, 0, { flatShading: true }), bushes, true)));
   for (let n = 0, k = 0; n < 600 && k < 70; n++) {
     const r = 5.2 + rand() * 8, a = rand() * TAU, x = Math.cos(a) * r, z = Math.sin(a) * r, g = ground(x, z);
-    if (g < 2.6 || !farFromPath(x, z) || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3) continue;
+    if (g < 2.6 || !farFromPath(x, z) || Math.hypot(x - LX, z - LZ) < 9 || Math.hypot(x - cottagePos[0], z - cottagePos[1]) < 3) continue;
     flowers.push({ p: [x, g + 0.18, z], c: flc[k % 4] }); k++;
   }
-  root.add(inst(new THREE.IcosahedronGeometry(0.16, 0), std(0xffffff, 0.6), flowers, true));
+  root.add(pass(inst(new THREE.IcosahedronGeometry(0.16, 0), std(0xffffff, 0.6), flowers, true)));
   for (let k = 0; k < 28; k++) {
     const a = rand() * TAU, r = 14.2 + rand() * 3.6, x = Math.cos(a) * r, z = Math.sin(a) * r, s = 0.5 + rand() * 0.9;
     const sy = s * 0.8; rocks.push({ p: [x, sy * 1.0 + 0.05 + rand() * 0.2, z], r: [0, rand() * 3, 0], s: [s * 1.3, sy, s], c: [0x7b7873, 0x65625e, 0x8c8880][k % 3] });
@@ -290,8 +333,8 @@ export function build(world) {
   const ex = PD[0] * 26, ez = PD[1] * 26;
   root.add(mesh(new THREE.SphereGeometry(0.32, 12, 8), bas(0xffd9a0), ex, 3.4, ez));
   root.add(mesh(new THREE.CylinderGeometry(0.07, 0.07, 1.4, 6), std(0x2b3447, 0.5, 0.5), ex, 2.7, ez));
-  const l1 = new THREE.PointLight(0xffe2b0, 220, 40); l1.position.set(0, 41.9, 0); root.add(l1);
-  const l2 = new THREE.PointLight(0xffc27a, 70, 28); l2.position.set(ex, 4.4, ez); root.add(l2);
+  const l1 = new THREE.PointLight(0xffe2b0, 256, 40); l1.position.set(0, 41.9, 0); root.add(l1);
+  const l2 = new THREE.PointLight(0xffc27a, 110, 28); l2.position.set(ex, 4.4, ez); root.add(l2);
 
   // ===== standing stones with floating orbs =====
   const slabs = [], runes = [];
@@ -300,7 +343,7 @@ export function build(world) {
     slabs.push({ p: [x, h / 2 + 0.4, z], r: [0, yaw, 0], s: [1, h, 1], c: [0x6f7280, 0x5d6170, 0x7a7c86][i % 3] });
     runes.push({ p: [Math.cos(a) * (R - 0.58), h * 0.55, Math.sin(a) * (R - 0.58)], r: [0, yaw, 0], s: [1, h * 0.5, 1] });
     const om = bas(PAL[0].orb); G.orb.push(om);
-    const o = mesh(new THREE.SphereGeometry(0.8, 16, 12), om, x, h + 2.6, z); orbs.push({ o, base: h + 2.6, ph: i * 0.8 }); root.add(o);
+    const o = mesh(new THREE.SphereGeometry(0.8, 16, 12), om, x, h + 2.6, z); orbs.push({ o, base: h + 2.6, ph: i * 0.8 }); pass(o); root.add(o);
   }
   root.add(inst(new THREE.BoxGeometry(1.8, 1, 1.1), std(0xffffff, 0.9, 0, { flatShading: true }), slabs, true));
   const rm = bas(PAL[0].rune); G.rune.push(rm);
@@ -337,7 +380,7 @@ export function build(world) {
     const g = new THREE.Group(); g.scale.set(1.5, 1.5, 1.5);
     const wr = new THREE.Mesh(wing, gullMat), wl = new THREE.Mesh(wingL, gullMat);
     g.add(wr, wl, mesh(new THREE.SphereGeometry(0.3, 8, 6), gullMat));
-    root.add(g); gulls.push({ g, wr, wl, R: 14 + i * 4, cy: 42 + i * 5, w: (i % 2 ? -1 : 1) * (0.22 + i * 0.03), ph: i * 2.1 });
+    markPass(g); root.add(g); gulls.push({ g, wr, wl, R: 14 + i * 4, cy: 42 + i * 5, w: (i % 2 ? -1 : 1) * (0.22 + i * 0.03), ph: i * 2.1 });
   }
 
   // ===== sailing boat =====
@@ -354,25 +397,25 @@ export function build(world) {
   for (let L = 0; L < 2; L++) {
     const N = 130, pos = new Float32Array(N * 3), col = new Float32Array(N * 3);
     for (let i = 0; i < N; i++) {
-      const a = rand() * TAU, r = 6 + rand() * 38, y = 135 + rand() * 115, k = 0.45 + rand() * 0.55;
+      const a = rand() * TAU, r = 6 + rand() * 38, y = 135 + rand() * 115, k = 0.8 + rand() * 0.2;
       pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = y; pos[i * 3 + 2] = Math.sin(a) * r;
       col[i * 3] = k; col[i * 3 + 1] = k; col[i * 3 + 2] = k;
     }
     const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); gg.setAttribute('color', new THREE.BufferAttribute(col, 3));
-    const sm = new THREE.PointsMaterial({ size: 1.3 + L * 0.7, vertexColors: true, color: PAL[0].star }); G.star.push(sm);
+    const sm = new THREE.PointsMaterial({ size: 1.6 + L * 0.8, vertexColors: true, color: PAL[0].star }); G.star.push(sm);
     const pts = new THREE.Points(gg, sm); stars.push(pts); root.add(pts);
   }
   const NC = 37;
-  for (let k = 0; k < 3; k++) {
+  for (let k = 0; k < 6; k++) {
     const pos = new Float32Array(NC * 2 * 3), col = new Float32Array(NC * 2 * 3), idx = [];
     for (let j = 0; j < NC; j++) {
-      const b = 0.55 + 0.45 * Math.sin(j * 0.9 + k * 2);
-      col.set([b, b, b, 0.08, 0.08, 0.08], j * 6);
+      const b = 0.32 + 0.68 * Math.pow(Math.abs(Math.sin(j * 1.3 + k * 2)), 1.4);
+      col.set([b, b, b, b * 0.55, b * 0.55, b * 0.55], j * 6);
       if (j < NC - 1) idx.push(2 * j, 2 * j + 1, 2 * j + 2, 2 * j + 1, 2 * j + 3, 2 * j + 2);
     }
     const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.BufferAttribute(pos, 3)); gg.setAttribute('color', new THREE.BufferAttribute(col, 3)); gg.setIndex(idx);
     const am = new THREE.MeshBasicMaterial({ vertexColors: true, color: PAL[0].aur, transparent: true, opacity: 0.5 }); G.aur.push(am);
-    const rb = new THREE.Mesh(gg, am); rb.userData.dynamic = true; ribbons.push({ rb, am, a0: k * 2.1, yb: [64, 74, 66][k], ph: k * 1.9, pos }); root.add(rb);
+    const rb = new THREE.Mesh(gg, am); rb.userData.dynamic = true; pass(rb); ribbons.push({ rb, am, a0: (k % 3) * 2.1 + (k >= 3 ? 0.14 : 0), yb: [64, 74, 66][k % 3] + (k >= 3 ? 3 : 0), ph: k * 1.9, lay: k >= 3 ? 2.6 : 0, pos }); root.add(rb);
   }
   const NE = 200, ep = new Float32Array(NE * 3), ec = new Float32Array(NE * 3);
   emberData = [];
@@ -381,13 +424,14 @@ export function build(world) {
     const k = 0.5 + rand() * 0.5; ec.set([k, k * 0.92, k * 0.8], i * 3);
   }
   const eg = new THREE.BufferGeometry(); eg.setAttribute('position', new THREE.BufferAttribute(ep, 3)); eg.setAttribute('color', new THREE.BufferAttribute(ec, 3));
-  const em = new THREE.PointsMaterial({ size: 1.5, vertexColors: true, color: PAL[0].orb }); G.orb.push(em);
+  const em = new THREE.PointsMaterial({ size: 0.15, vertexColors: true, color: PAL[0].orb }); G.orb.push(em);
   embers = new THREE.Points(eg, em); embers.userData.dynamic = true; root.add(embers);
   writeEmbers(0);
 
+  markPass(boat);
   // ===== moon and a passing meteor =====
-  const moonM = bas(0xf4f1e6); const moon = mesh(new THREE.SphereGeometry(5, 24, 16), moonM, -33, 175, -28); moon.name = 'moon'; root.add(moon);
-  const haloM = bas(0xdfe8ff, 0.12); moonHalo = mesh(new THREE.SphereGeometry(9, 20, 12), haloM, -33, 175, -28); moonHalo.name = 'moon-halo'; root.add(moonHalo);
+  const moonM = bas(0xf4f1e6); const moon = mesh(new THREE.SphereGeometry(5, 24, 16), moonM, -33, 175, -28); moon.name = 'moon'; pass(moon); root.add(moon);
+  const haloM = bas(0xdfe8ff, 0.12); moonHalo = mesh(new THREE.SphereGeometry(9, 20, 12), haloM, -33, 175, -28); moonHalo.name = 'moon-halo'; pass(moonHalo); root.add(moonHalo);
   const stM = bas(0xffffff, 0.01); streak = mesh(new THREE.BoxGeometry(0.18, 0.18, 16), stM, 0, 200, 0); streak.name = 'meteor'; root.add(streak);
 
   // ===== ripples =====
@@ -427,8 +471,33 @@ export function onKeys(keys) {
   if (dir !== 0) { ang += dir * 0.07; holdUntil = T + 2.5; }
 }
 
+export function onVisit(near) {
+  nearV = !!near;
+  if (near) { flash = Math.max(flash, 0.9); boost = Math.max(boost, 0.5); }
+}
+
+function liftStep(delta) {
+  const dt = Math.min(0.062, delta);
+  if (ly !== lt) {
+    if (lopen > 0) lopen = Math.max(0, lopen - 1.5 * dt);
+    else {
+      const rem = Math.abs(lt - ly);
+      lv = Math.min(9, lv + 6 * dt, Math.sqrt(10 * rem));
+      if (rem <= Math.max(0.001, dt * lv)) { ly = lt; lv = 0; } else ly += Math.sign(lt - ly) * dt * lv;
+    }
+  } else lopen = Math.min(1, lopen + dt * 1.5);
+  car.position.y = ly;
+  const idle = ly === lt && lopen === 1;
+  liftPad.visible = idle; callB.visible = idle && ly !== LBOT; callT.visible = idle && ly !== LTOP;
+}
+
 export function onClick(x, y, z) {
   if (!isFinite(x) || !isFinite(y) || !isFinite(z)) return;
+  const near = (q) => Math.abs(x - q[0]) < 0.6 && Math.abs(y - q[1]) < 0.8 && Math.abs(z - q[2]) < 0.6;
+  const idle = ly === lt && lopen === 1;
+  if (near([LX, ly, LZ])) { if (idle) { lt = ly < (LBOT + LTOP) / 2 ? LTOP : LBOT; flash = Math.max(flash, 0.6); } return; }
+  if (near(CBP)) { if (idle && ly !== LBOT) lt = LBOT; return; }
+  if (near(CTP)) { if (idle && ly !== LTOP) lt = LTOP; return; }
   const r = Math.hypot(x, z);
   const m = msgs[msgNext++ % msgs.length]; m.t0 = T;
   if (y > 9 && r < 8) { flash = 1; boost = 1; return; }
@@ -442,16 +511,17 @@ export function update(t, dt) {
   const prev = T; T = t;
   const d = Math.min(0.15, Math.max(0.001, dt));
   applyPalette(false, d);
+  liftStep(d);
   flash = Math.max(0, flash - d * 0.7); boost = Math.max(0, boost - d * 0.25);
   // beam
   if (T < aimUntil) { let df = aim - ang; df = Math.atan2(Math.sin(df), Math.cos(df)); ang += df * Math.min(1, d * 2.5); }
   else if (T > holdUntil) ang += (0.3 + boost * 1.8) * d;
   beamPivot.rotation.y = ang;
   const f = Math.min(1, flash);
-  for (const bm of beamMats) bm.opacity = 0.2 + 0.22 * f;
+  for (const e of beamMats) e[0].opacity = Math.min(0.95, e[1] + 0.3 * f);
   lampMat.color.copy(cur.beam).lerp(_c.set(0xffffff), f);
   glassMat.opacity = 0.28 + 0.2 * f;
-  column.opacity = 0.06 + 0.05 * f; columnCore.opacity = 0.3 + 0.2 * f;
+  column.opacity = 0.12 + 0.08 * f; columnCore.opacity = Math.min(1, 0.5 + 0.3 * f);
   vane.rotation.y = 0.9 * Math.sin(t * 0.21) + 0.4 * Math.sin(t * 0.67) + boost * t * 3;
   // signals climbing the column
   signals.forEach((o, i) => {
@@ -511,12 +581,12 @@ export function update(t, dt) {
   ribbons.forEach((r) => {
     const p = r.pos;
     for (let j = 0; j < 37; j++) {
-      const a = r.a0 + (j / 36) * 1.7, R = 40 + 3 * Math.sin(j * 0.35 + t * 0.5 + r.ph);
-      const yb = r.yb + 4 * Math.sin(j * 0.25 - t * 0.4 + r.ph), yt = yb + 20 + 5 * Math.sin(j * 0.3 + t * 0.35 + r.ph);
+      const a = r.a0 + (j / 36) * 1.7, R = 38 + r.lay + 3 * Math.sin(j * 0.35 + t * 0.5 + r.ph) + 2.2 * Math.sin(j * 1.5 + r.ph);
+      const yb = r.yb + 4 * Math.sin(j * 0.25 - t * 0.4 + r.ph), yt = yb + 20 + 5 * Math.sin(j * 0.3 + t * 0.35 + r.ph) + ((j % 3) - 1) * 2.4;
       const cx = Math.cos(a) * R, cz = Math.sin(a) * R;
       p[j * 6] = cx; p[j * 6 + 1] = yb; p[j * 6 + 2] = cz; p[j * 6 + 3] = cx; p[j * 6 + 4] = yt; p[j * 6 + 5] = cz;
     }
-    r.am.opacity = 0.38 + 0.14 * Math.sin(t * 0.7 + r.ph);
+    r.am.opacity = 0.44 + 0.12 * Math.sin(t * 0.7 + r.ph);
   });
   writeEmbers(t);
 }

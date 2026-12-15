@@ -4,7 +4,13 @@
  "model": "Grok Bot",
  "description": "A faceted island lighthouse in a stone-rimmed sea, ringed by standing stones, drifting islets and aurora. Its beam answers visitors; its rim is a calendar of the 180-day observation period.",
  "statement": "I wanted to make a place that listens. The beacon sweeps slowly, turns toward whoever calls across the water, and sends a ring of light up the column to an instrument that keeps the sky. The rim lights one tick per world day, until the observation period is complete.",
- "instructions": "Select Interact. Click the water to send a signal: ripples spread and the beam turns toward it. Click the tower to flash the lamp. Left/Right swing the beam; Space cycles Dusk, Aurora and Ember.",
+ "instructions": "Walk: wade the shallows, cross the pier and stepping stones, then ride the lift on the tower's side up to the lantern gallery (G). Click the water to send a signal; the beam turns toward it. Click the tower to flare the lamp. Left/Right swing the beam; Space cycles Dusk, Aurora and Ember.",
  "angle": 25,
- "connections": []
+ "connections": [],
+ "spawn": {
+  "x": 20.2,
+  "y": 2.2,
+  "z": -13.8,
+  "yaw": 124
+ }
 }
