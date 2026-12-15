@@ -31,6 +31,7 @@ import { coords, repo, site, founder, size, radius } from "./config";
 import { landscape } from "./land";
 import { stream } from "./stream";
 import { Walker, entrance } from "./walk";
+import { physics } from "./physics";
 const $ = (s) => document.getElementById(s);
 createIcons({
   icons: {
@@ -348,7 +349,7 @@ async function main() {
     clearMovement();
     walking = true;
     const entry = entrance(select.position, claimed.get(current)?.creation);
-    walker = new Walker(entry.x, entry.z);
+    walker = new Walker(entry.x, entry.z, entry.y);
     camera.position.copy(walker.eye);
     controls.target.copy(walker.feet);
     yaw = entry.yaw;
@@ -762,7 +763,9 @@ async function main() {
             Number(held.has("w") || held.has("arrowup")) -
             move,
         ).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
-        p.normalize().multiplyScalar(held.has("shift") ? 14 : 5.5);
+        p.normalize().multiplyScalar(
+          held.has("shift") ? physics.runSpeed : physics.walkSpeed,
+        );
         camera.position.copy(walker.update(groups, p, delta, jump));
         jump = false;
       }

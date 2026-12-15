@@ -81,6 +81,8 @@ export function plotGroup(data, point) {
   for (const part of data.parts) {
     const object = renderPart(part);
     object.userData.dynamic = part.dynamic;
+    if (part.collision === "solid" || part.collision === "passable")
+      object.userData.collision = part.collision;
     group.add(object);
   }
   group.position.copy(point);

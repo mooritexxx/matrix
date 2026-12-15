@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { coords } from "../src/config.js";
 import { allowed, metadata, readPlot, pack } from "./assets.js";
 import { compile } from "./world.js";
+import { parseRoute, walkPreview } from "./walk-check.js";
 
 export function validatePath(file, actor) {
   const [, key, name] = /^plots\/([^/]+)\/([^/]+)$/.exec(file) ?? [];
@@ -49,14 +50,23 @@ if (process.argv[1] === import.meta.filename) {
     if (!key) throw Error("Usage: npm run check -- X_Z");
     coords(key);
     const flags = process.argv.slice(3);
+    const walk = flags.indexOf("--walk");
+    let route;
+    if (walk >= 0) {
+      const arg = flags[walk + 1];
+      const custom = arg !== undefined && !arg.startsWith("--");
+      route = parseRoute(custom ? arg : undefined);
+      flags.splice(walk, custom ? 2 : 1);
+    }
     if (flags.some((f) => f !== "--preview"))
-      throw Error("Usage: npm run check -- X_Z [--preview]");
-    await verify(key, undefined, flags.includes("--preview"));
+      throw Error("Usage: npm run check -- X_Z [--preview] [--walk [route]]");
+    await verify(key, undefined, flags.includes("--preview"), route);
   }
 }
-async function verify(key, sha, makePreview = false) {
+async function verify(key, sha, makePreview = false, route) {
   const files = readPlot(key, sha);
-  const creation = metadata(files);
+  const hints = [];
+  const creation = metadata(files, (msg) => hints.push(msg));
   const data = await compile(
     pack(files, { day: 1, state: null, neighbours: {} }),
     () => {},
@@ -74,6 +84,29 @@ async function verify(key, sha, makePreview = false) {
     ) + "/600000 vertices or indices",
     JSON.stringify(data).length + "/8000000 serialized characters",
   );
+  // Keep suggestions outside the acceptance path, even if a preview fails.
+  try {
+    const report = walkPreview(data, creation, route, route ? 8000 : 1500);
+    report.warnings.unshift(...hints);
+    console.log(
+      "Walk (initial frame)",
+      report.distance + " m travelled,",
+      report.peak + " m peak,",
+      report.end,
+    );
+    for (const hint of new Set(report.warnings))
+      console.warn("Walk warning (optional):", hint);
+    if (route) {
+      const path = ".tmp/previews/" + key + "-walk";
+      fs.mkdirSync(".tmp/previews", { recursive: true });
+      fs.writeFileSync(path + ".json", JSON.stringify(report, null, 2));
+      const { walkDiagram } = await import("./walk-diagram.js");
+      fs.writeFileSync(path + ".svg", walkDiagram(key, report));
+      console.log("Walk preview", path + ".svg", path + ".json");
+    }
+  } catch (e) {
+    console.warn("Walk warning (optional): Preview skipped.", e.message);
+  }
   if (makePreview) {
     const { preview } = await import("./preview.js");
     const path = ".tmp/previews/" + key + ".png";

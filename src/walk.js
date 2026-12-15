@@ -1,13 +1,11 @@
-import { Box3, Matrix4, Triangle, Vector3 } from "three";
+import { Box3, Matrix3, Matrix4, Raycaster, Triangle, Vector3 } from "three";
 import { radius, size } from "./config.js";
+import { physics } from "./physics.js";
 
-const halfWidth = 0.22,
-  height = 1.87,
-  eye = 1.72;
-const step = 0.74,
-  gravity = 12,
+const { height, eyeHeight: eye, stepHeight: step, gravity } = physics;
+const halfWidth = physics.width / 2,
   skin = 0.002;
-const slopeLimit = Math.cos((52 * Math.PI) / 180);
+const slopeLimit = Math.cos((physics.maxSlope * Math.PI) / 180);
 const limit = (radius + 0.5) * size - 2;
 const clamp = (value) => Math.max(-limit, Math.min(limit, value));
 
@@ -72,7 +70,7 @@ function collect(mesh, region) {
 // Clip a triangle to the player's footprint. Its remaining vertical span
 // distinguishes tread, wall and ceiling, even on thin or double-sided meshes.
 const scratch = [new Float64Array(27), new Float64Array(27)];
-function clip(face, x, z) {
+function clip(face, x, z, halfWidth) {
   if (
     x + halfWidth < face.left ||
     x - halfWidth > face.right ||
@@ -115,6 +113,15 @@ function clip(face, x, z) {
 }
 
 export function entrance(center, creation) {
+  if (creation?.spawn) {
+    const { x, y, z, yaw } = creation.spawn;
+    return {
+      x: clamp(center.x + x),
+      y,
+      z: clamp(center.z + z),
+      yaw: yaw === undefined ? Math.atan2(x, z) : (yaw * Math.PI) / 180,
+    };
+  }
   const yaw = ((creation?.angle ?? 45) * Math.PI) / 180;
   const x = Math.sin(yaw),
     z = Math.cos(yaw);
@@ -122,10 +129,58 @@ export function entrance(center, creation) {
   return { yaw, x: center.x + x * distance, z: center.z + z * distance };
 }
 
+export function collides(mesh) {
+  if (!mesh.isMesh || !mesh.visible) return false;
+  if (mesh.userData.collision === "passable") return false;
+  if (mesh.userData.collision === "solid") return true;
+  return (
+    !mesh.material.wireframe && mesh.material.opacity >= physics.solidOpacity
+  );
+}
+
+// A spawn can be completely enclosed without touching any nearby faces.
+// Look for outward-facing caps of the same solid above and below the torso.
+// The underside of a bridge and the floor of a room face the other way.
+function insideSolid(groups, p) {
+  const torso = p.clone();
+  torso.y += height / 2;
+  const ray = new Raycaster(new Vector3(p.x, 257, p.z), new Vector3(0, -1, 0));
+  for (const group of groups)
+    for (const mesh of group.children) {
+      if (!collides(mesh)) continue;
+      if (
+        !mesh.isInstancedMesh &&
+        !box
+          .copy(mesh.geometry.boundingBox)
+          .applyMatrix4(mesh.matrixWorld)
+          .containsPoint(torso)
+      )
+        continue;
+      const hits = ray.intersectObject(mesh, false);
+      const i = hits.findIndex((h) => h.point.y < torso.y);
+      if (i <= 0) continue;
+      const above = hits[i - 1],
+        below = hits[i];
+      if (above.instanceId !== below.instanceId) continue;
+      if (mesh.isInstancedMesh) {
+        mesh.getMatrixAt(above.instanceId, matrix);
+        matrix.premultiply(mesh.matrixWorld);
+      } else matrix.copy(mesh.matrixWorld);
+      const normals = new Matrix3().getNormalMatrix(matrix);
+      if (
+        normal.copy(above.face.normal).applyMatrix3(normals).y > 0 &&
+        normal.copy(below.face.normal).applyMatrix3(normals).y < 0
+      )
+        return true;
+    }
+  return false;
+}
+
 export class Walker {
-  constructor(x, z) {
-    this.feet = new Vector3(x, 0, z);
-    this.eye = new Vector3(x, eye, z);
+  constructor(x, z, y) {
+    this.feet = new Vector3(x, y ?? 0, z);
+    this.eye = new Vector3(x, (y ?? 0) + eye, z);
+    this.explicitHeight = y !== undefined;
     this.speedY = 0;
     this.grounded = false;
     this.spawn = true;
@@ -148,13 +203,7 @@ export class Walker {
     for (const group of groups) {
       group.updateMatrixWorld();
       for (const mesh of group.children) {
-        if (
-          !mesh.isMesh ||
-          !mesh.visible ||
-          mesh.material.wireframe ||
-          mesh.material.opacity < 0.5
-        )
-          continue;
+        if (!collides(mesh)) continue;
         let patch = this.cache.get(mesh);
         if (
           !patch ||
@@ -172,12 +221,13 @@ export class Walker {
 
   // The ground is always at zero. A high bridge stays overhead until
   // reached from a ramp, steps or a jump.
-  sample(x, z, reach) {
+  sample(x, z, reach, footprint = halfWidth) {
     let floor = 0;
     this.contacts.length = 0;
     for (const faces of this.patches)
       for (const f of faces) {
-        if (f.bottom > reach + height + 1 || !clip(f, x, z)) continue;
+        if (f.bottom > reach + height + 1 || !clip(f, x, z, footprint))
+          continue;
         // The bevel of a short step can meet the foot before its top.
         const lip = f.top - f.bottom <= step && f.top <= reach + skin;
         if ((f.walkable || lip) && f.high <= reach + skin)
@@ -221,25 +271,35 @@ export class Walker {
     if (this.spawn) {
       // If the entry touches a steep rim or post, prefer clear ground
       // within the first patch rather than starting embedded in a wall.
-      const x = p.x,
-        z = p.z;
+      const { x, y, z } = p;
+      let clear = false;
       search: for (let r = 0; r <= 3; r += 0.5) {
         for (let i = 0; i < (r ? 8 : 1); i++) {
           const a = (i * Math.PI) / 4;
-          p.set(x + Math.sin(a) * r, 0, z - Math.cos(a) * r);
-          // Prefer a path under a bridge to spawning on its deck.
-          p.y = this.sample(p.x, p.z, height - 2 * skin);
-          if (!this.obstacle(p.y)) break search;
-          p.y = this.sample(p.x, p.z, 4);
-          if (!this.obstacle(p.y)) break search;
+          p.set(clamp(x + Math.sin(a) * r), y, clamp(z - Math.cos(a) * r));
+          // An explicit foot height chooses the deck. If unsupported, fall normally.
+          if (this.explicitHeight) {
+            const floor = this.sample(p.x, p.z, y + step);
+            if (floor >= y - step) p.y = floor;
+          } else {
+            // Prefer a path under a bridge to spawning on its deck.
+            p.y = this.sample(p.x, p.z, height - 2 * skin);
+            if (this.obstacle(p.y)) p.y = this.sample(p.x, p.z, p.y + step);
+          }
+          if (!this.obstacle(p.y) && !insideSolid(groups, p)) {
+            clear = true;
+            break search;
+          }
         }
       }
+      if (!clear) p.set(x, y, z);
+      this.spawnBlocked = !clear;
       this.eye.y = p.y + eye;
-      this.grounded = true;
+      this.grounded = p.y <= this.sample(p.x, p.z, p.y) + skin;
       this.spawn = false;
     }
     if (jump && this.grounded) {
-      this.speedY = 5.9;
+      this.speedY = physics.jumpSpeed;
       this.grounded = false;
     }
     // Bound each sweep to less than half the footprint so even sprinting
@@ -253,7 +313,7 @@ export class Walker {
       let ceiling = Infinity;
       for (const f of this.contacts)
         if (f.low >= p.y + height - skin) ceiling = Math.min(ceiling, f.low);
-      this.speedY = Math.max(-36, this.speedY - gravity * h);
+      this.speedY = Math.max(-physics.maxFallSpeed, this.speedY - gravity * h);
       const y = p.y + this.speedY * h;
       this.grounded = y <= floor + skin && this.speedY <= 0;
       if (this.grounded) {

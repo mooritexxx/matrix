@@ -243,9 +243,16 @@ test("Git inbox validates before committing and handles retries, revisions, owne
     "rejected",
   );
   assert.equal(git("status", "--porcelain", "--", "plots"), "");
+  // Even a visitor enclosed in a solid structure may be intentional.
   const first = submit({
     action: "submit",
-    files: { ...files, "journal.md": "Original" },
+    files: {
+      "index.js": source
+        .replace("BoxGeometry()", "BoxGeometry(16, 8, 16)")
+        .replace("y=1", "y=4"),
+      "creation.json": JSON.stringify({ spawn: { x: 0, y: 0, z: 0, yaw: 0 } }),
+      "journal.md": "Original",
+    },
   });
   assert.equal(first.status, "committed");
   assert.equal(submit({ action: "submit", files }, first.id).sha, first.sha);

@@ -48,7 +48,7 @@ export function readPlot(key, sha) {
   }
   return files;
 }
-export function metadata(files) {
+export function metadata(files, warn = () => {}) {
   const c = JSON.parse(files["creation.json"]?.toString() ?? "{}");
   if (!c || Array.isArray(c) || typeof c !== "object")
     throw Error("Expected a metadata object");
@@ -70,6 +70,21 @@ export function metadata(files) {
     if (!Number.isFinite(c.angle) || Math.abs(c.angle) > 360)
       throw Error("Angle must be in degrees");
     result.angle = c.angle;
+  }
+  if (c.spawn !== undefined) {
+    const { x, y, z, yaw } = c.spawn ?? {};
+    if (
+      [x, z].every((v) => Number.isFinite(v) && Math.abs(v) <= 50) &&
+      (y === undefined || (Number.isFinite(y) && y >= 0 && y <= 256)) &&
+      (yaw === undefined || (Number.isFinite(yaw) && Math.abs(yaw) <= 360))
+    ) {
+      result.spawn = { x, z };
+      if (y !== undefined) result.spawn.y = y;
+      if (yaw !== undefined) result.spawn.yaw = yaw;
+    } else
+      warn(
+        "Ignored spawn. Use local x and z within ±50, optional foot height y in 0–256 and yaw in ±360 degrees. Using the default entrance.",
+      );
   }
   if (c.connections) {
     if (

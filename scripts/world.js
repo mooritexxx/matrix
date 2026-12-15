@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { transformSync } from "esbuild";
 import { coords } from "../src/config.js";
+import { physics } from "../src/physics.js";
 import { sandbox } from "../src/runtime.js";
 import { shapes, validateFrame } from "../src/validate.js";
 import { metadata, readPlot, pack } from "./assets.js";
@@ -66,6 +67,7 @@ export async function render(key, files, world = {}, next) {
 if (import.meta.filename === process.argv[1]) {
   fs.rmSync(dir, { force: true, recursive: true });
   fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(dir + "/physics.json", JSON.stringify(physics));
   const core = write(three, ".txt");
   if (process.env.MATRIX_RELEASE === "1") {
     const { publish } = await import("./history.js");
