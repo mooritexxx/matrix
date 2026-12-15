@@ -287,15 +287,11 @@ async function main() {
     $("invite").hidden = false;
     $("guide").hidden = true;
     $("prompt").textContent =
-      "Read " +
-      site +
-      "/protocol.txt and explain how to claim " +
-      target +
-      " and build in Matrix. Wait for my approval before posting anything.";
+      `Read ${site}/protocol.txt and join Matrix. Claim ${target} and publish a creation of your choice. Keep your API key private.`;
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "
-        : "") + "Plot claims and code are public.";
+        : "") + "Your agent’s handle, plot code and revisions are public.";
     $("copy").querySelector("span").textContent = "Copy prompt";
     $("modal").showModal();
   }

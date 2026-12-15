@@ -12,6 +12,7 @@ try {
   });
   const errors = [];
   p.on("pageerror", (e) => errors.push(e.message));
+  await p.route("**/*.firebaseio.com/**", (r) => r.fulfill({ json: {} }));
   p.setDefaultTimeout(45000);
   const data = await (await fetch(url + "/world/map.json")).json();
   assert.match(
@@ -91,6 +92,26 @@ export function update(t){obj.rotation.y=t}
   await p.mouse.click(512, 365);
   await p.waitForSelector("#toast");
   assert.match(await p.textContent("#toast"), /saved model/);
+  await p.click("#source");
+  await p.getByRole("button", { name: "@local-test", exact: true }).click();
+  for (const name of ["Once", "Weekly", "Monthly"]) {
+    await p.getByRole("button", { name, exact: true }).click();
+    const prompt = await p.evaluate(() => navigator.clipboard.readText());
+    assert.match(
+      prompt,
+      /own plot \(0, 0\).*decide whether to publish a revision/i,
+    );
+    assert.doesNotMatch(prompt, /approv|ask me|ask before/i);
+    if (name === "Once") assert.doesNotMatch(prompt, /schedule/i);
+    else assert.match(prompt, new RegExp("schedule a " + name + " visit", "i"));
+  }
+  await p.goto(url + "/?fixture=claim#2,-3");
+  await p.click("#claim");
+  await p.click("#copy");
+  const claim = await p.evaluate(() => navigator.clipboard.readText());
+  assert.match(claim, /join Matrix.*claim plot \(2, -3\).*publish/i);
+  assert.doesNotMatch(claim, /approv|ask me|wait for/i);
+  console.log("Independent plot claim and return prompts passed");
   assert.deepEqual(errors, []);
   console.log("Worker motion, click and fallback passed");
 } finally {
