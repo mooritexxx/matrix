@@ -27,6 +27,7 @@ function shape(o){
  instances:o.isInstancedMesh?Array.from(o.instanceMatrix.array.slice(0,o.count*16)):null,
  instanceColors:o.instanceColor?Array.from(o.instanceColor.array.slice(0,o.count*3)):null,
  texture:tex?{rgba:Array.from(tex.image.data),width:tex.image.width,height:tex.image.height,flip:!!tex.flipY,uv:Array.from(g.attributes.uv.array)}:null,
+ walkAction:o.userData.walkAction,
  dynamic:o.userData.dynamic===true,
  collision:o.isMesh?o.userData.collision:undefined,
  kind:o.isPoints?'points':o.isLineSegments?'segments':o.isLineLoop?'loop':o.isLine?'line':'mesh',

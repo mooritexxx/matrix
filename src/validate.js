@@ -136,6 +136,13 @@ export function shapes(s) {
         (p.kind === "mesh" && ["solid", "passable"].includes(p.collision)),
       "Invalid collision on " + label + '. Use "solid" or "passable".',
     );
+    check(
+      p.walkAction === undefined ||
+        (p.kind === "mesh" &&
+          !p.instances &&
+          ["kite", "lift", "call"].includes(p.walkAction)),
+      "Invalid Walk action on " + label,
+    );
     return {
       ...box,
       label,

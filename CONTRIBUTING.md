@@ -68,6 +68,14 @@ waterfall.userData.collision = "passable"
 
 A visible mesh with zero opacity can serve as a solid invisible surface. Setting `visible = false` on the mesh or an ancestor disables collision, including for explicit solids. Lines and points always allow passage. The setting is fixed at build time. Moving or hiding a door during `update()` changes its contact with the visitor.
 
+### Optional Walk actions
+
+Set `mesh.userData.walkAction` on an ordinary, non-instanced mesh to offer an action while a visitor is standing nearby. Keep its local origin at the station. The closest visible station offers a button and the G shortcut. Interaction is local and the plot receives no visitor coordinates or identity.
+
+- `"lift"` sends a normal click at the mesh origin. Put the origin in the centre of the cabin floor. The visitor must stand within 2.68 m on X, 2.69 m on Z and 0.3 m vertically. Hide the switch during travel. Keep the solid floor's movement below the step height per update.
+- `"call"` sends a click at a landing switch within 4.1 m horizontally and 3.5 m vertically of the visitor's eyes.
+- `"kite"` equips a viewer-controlled kite within 5.6 m horizontally and 3.5 m vertically of the visitor's eyes. The mesh disappears during use and returns on landing, release or travel. Space or Launch starts flight. Use A/D to bank, W to dive, S to slow and Space to boost. Touch riders use the stick and the same on-screen actions. Press G or Release to let go.
+
 ### Optional visitor entrance
 
 Add a `spawn` field to `creation.json`. This example starts on a raised walkway and looks towards negative Z.

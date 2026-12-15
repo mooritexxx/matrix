@@ -10,6 +10,7 @@ import {
   size,
   title,
 } from "./config.js";
+import { Kite, kiteRig, station } from "./kite.js";
 import { physics } from "./physics.js";
 import { entrance, Walker } from "./walk.js";
 
@@ -112,6 +113,8 @@ export function walkControls({
   visit,
   select,
   activate,
+  scene,
+  useStation,
   notify,
   clearKeys,
 }) {
@@ -256,7 +259,98 @@ export function walkControls({
       } catch {}
     };
   }
+  let nearby = null,
+    kite = null,
+    rack = null,
+    rig,
+    lastAction = "";
+  const use = $("walkUse");
+  function prompt() {
+    const action = kite
+      ? ""
+      : ({ lift: "Ride elevator", call: "Call elevator", kite: "Grab kite" }[
+          nearby?.userData.walkAction
+        ] ?? "");
+    if (lastAction !== action) {
+      use.hidden = !action;
+      use.querySelector("span").textContent = action;
+      lastAction = action;
+    }
+    const jumpLabel = kite?.flying
+      ? kite.cooldown > 0
+        ? Math.ceil(kite.cooldown) + " s"
+        : "Boost"
+      : kite
+        ? "Launch"
+        : "Jump";
+    if (kite) {
+      const speed = Math.round(kite.flying ? kite.speed * 3.6 : 0) + " km/h";
+      if ($("kiteSpeed").textContent !== speed)
+        $("kiteSpeed").textContent = speed;
+    }
+    const label = $("jump").querySelector("span");
+    if (label.textContent !== jumpLabel) {
+      label.textContent = jumpLabel;
+      $("jump").title = (kite?.flying ? "Boost" : jumpLabel) + " (Space)";
+    }
+  }
+  function drop() {
+    if (rack) {
+      rack.userData.carried = false;
+      rack.visible = true;
+    }
+    kite = rack = nearby = null;
+    $("move").classList.remove("kiting");
+    rig?.(null);
+    prompt();
+  }
+  function useAction() {
+    if (!walker || paused()) return;
+    focus();
+    if (kite) {
+      drop();
+      hint("Kite released");
+    } else if (nearby?.visible) {
+      if (nearby.userData.walkAction === "kite") {
+        setAuto(false);
+        setRun(false);
+        rack = nearby;
+        rack.userData.carried = true;
+        rack.visible = false;
+        kite = new Kite(yaw);
+        $("move").classList.add("kiting");
+        rig ??= kiteRig(scene);
+        pitch = -0.15;
+        hint(
+          touch.matches
+            ? "Kite ready · Tap Launch"
+            : "Kite ready · Press Space to launch",
+          0,
+        );
+      } else {
+        setAuto(false);
+        useStation(nearby);
+      }
+      nearby = null;
+      prompt();
+    }
+  }
+  function pick(object) {
+    if (!object.userData.walkAction) return false;
+    if (object === nearby) useAction();
+    else if (!kite)
+      hint(
+        object.userData.walkAction === "kite"
+          ? "Walk closer to grab the kite"
+          : object.userData.walkAction === "lift"
+            ? "Step inside the elevator to ride"
+            : "Step closer to the elevator control",
+      );
+    return true;
+  }
+  use.onclick = $("kiteRelease").onclick = useAction;
   function enter(center, key, rows) {
+    drop();
     const first = !walker;
     stop();
     clean(false);
@@ -275,6 +369,7 @@ export function walkControls({
     hint();
   }
   function exit() {
+    drop();
     stop();
     clean(false);
     hint();
@@ -503,8 +598,10 @@ export function walkControls({
       if (!e.repeat) activate(innerWidth / 2, innerHeight / 2);
       return true;
     }
+    if (kite && k === "f") return true;
     if (heldMovement.includes(k) && auto) setAuto(false);
     const action = {
+      g: kite ? "kiteRelease" : "walkUse",
       f: "autoWalk",
       r: "walkReset",
       l: "mouseLook",
@@ -560,14 +657,34 @@ export function walkControls({
         );
         const speed =
           run || held.has("shift") ? physics.runSpeed : physics.walkSpeed;
-        velocity
-          .clampLength(0, 1)
-          .applyAxisAngle(up, yaw)
-          .multiplyScalar(speed);
+        velocity.clampLength(0, 1);
+        if (kite) {
+          const wasFlying = kite.flying;
+          const jump = jumpUntil > performance.now();
+          jumpUntil = 0;
+          yaw = kite.fly(walker, velocity, yaw, dt, jump);
+          if (!wasFlying && kite.flying) {
+            pitch = -0.18;
+            hint(
+              touch.matches
+                ? "Stick to steer and dive · Boost to climb"
+                : "A / D bank · W dive · S slow · Space boost",
+              6000,
+            );
+          }
+        }
+        if (!kite?.flying)
+          velocity.applyAxisAngle(up, yaw).multiplyScalar(speed);
         const { x, z } = walker.feet;
         const jumping = jumpUntil > performance.now() && walker.grounded;
         if (jumping) jumpUntil = 0;
         camera.position.copy(walker.update(groups, velocity, dt, jumping));
+        if (kite?.flying && walker.grounded) {
+          drop();
+          hint("Landed · Kite returned to its rack");
+        }
+        if (!kite) nearby = station(groups, walker);
+        prompt();
         if (auto) {
           stuck =
             Math.hypot(x - walker.feet.x, z - walker.feet.z) < 0.001
@@ -581,10 +698,22 @@ export function walkControls({
           Math.round(walker.feet.z / size);
         if (key !== currentLocal) select(key);
       }
-      camera.rotation.set(pitch, yaw, 0, "YXZ");
+      camera.rotation.set(pitch, yaw, (kite?.bank ?? 0) * 0.24, "YXZ");
+      rig?.(kite, camera, performance.now() * 0.001);
     }
     draw(builds, current, walker.feet, yaw, dirty);
     dirty = false;
   }
-  return { enter, exit, stop, key, update, refresh, look, startDrag };
+  return {
+    enter,
+    exit,
+    stop,
+    key,
+    update,
+    refresh,
+    look,
+    startDrag,
+    pick,
+    paused,
+  };
 }

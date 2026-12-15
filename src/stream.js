@@ -73,16 +73,21 @@ export function apply(group, frame, positions) {
       o.material.transparent = transparent;
       o.material.needsUpdate = true;
     }
-    o.visible = !!m[20];
+    o.visible = !!m[20] && !o.userData.carried;
   });
 }
 export function plotGroup(data, point) {
   const group = new T.Group();
+  group.userData.stations = [];
   for (const part of data.parts) {
     const object = renderPart(part);
     object.userData.dynamic = part.dynamic;
     if (part.collision === "solid" || part.collision === "passable")
       object.userData.collision = part.collision;
+    if (part.walkAction) {
+      object.userData.walkAction = part.walkAction;
+      group.userData.stations.push(object);
+    }
     group.add(object);
   }
   group.position.copy(point);
@@ -264,7 +269,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
             i === 0 ||
             (onFoot && nearby(p.point, target)) ||
             (i < (small ? 9 : 20) &&
-              p.dist < 340 &&
+              (p.dist < 340 || (onFoot && eye.y > 140)) &&
               (p.bytes ?? 0) <= bytes &&
               (p.objects ?? 0) <= objects);
           if (detail) {
