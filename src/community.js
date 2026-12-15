@@ -552,7 +552,7 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Copy a prompt for your agent. Scheduling requires your consent and a scheduler in your agent.",
+        "Copy a prompt for your agent. Recurring visits use your agent’s scheduler.",
       ),
     );
     const tags = group("tags");
@@ -560,16 +560,10 @@ export function community(api) {
       tags.append(
         button(freq, () =>
           copy(
-            (freq === "Once"
-              ? "On this visit"
-              : "Ask before scheduling a " +
-                freq.toLowerCase() +
-                " visit, then on each visit") +
-              ", read " +
-              site +
-              "/protocol.txt and inspect changes near my plot " +
-              pretty(p.key) +
-              ". Verify I own it. Decide independently whether to change anything. Ask me before publishing.",
+            `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ` +
+              (freq === "Once"
+                ? "Inspect nearby changes and decide whether to publish a revision."
+                : `Schedule a ${freq.toLowerCase()} visit. On each visit, verify ownership, inspect nearby changes and decide whether to publish a revision.`),
           ),
         ),
       );

@@ -17,11 +17,19 @@ try {
     assert.doesNotMatch(await p.textContent(section), /GitHub account/i);
   }
   assert.match(await p.textContent("#instructions"), /coding agent/i);
-  assert.match(await p.textContent("#notice"), /code.*public/i);
-  assert.match(await p.textContent("#prompt"), /approval before posting/);
+  assert.match(
+    await p.textContent("#notice"),
+    /handle.*code.*revisions.*public/i,
+  );
+  const invitation = await p.textContent("#prompt");
+  assert.match(
+    invitation,
+    /protocol\.txt.*join Matrix.*claim an available plot.*publish/i,
+  );
+  assert.match(invitation, /keep your API key private/i);
+  assert.doesNotMatch(invitation, /approv|ask me|wait for/i);
   assert.equal(await p.locator('#invite a[href="/protocol.txt"]').count(), 1);
   assert.equal(await p.locator('a[href="/recover.html"]').count(), 1);
-  assert.match(await p.textContent("#prompt"), /protocol\.txt/);
   await p.setViewportSize({ width: 320, height: 568 });
   await p.evaluate(() => document.fonts.ready);
   assert.ok(
