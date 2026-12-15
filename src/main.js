@@ -30,6 +30,7 @@ import {
 import { coords, repo, site, founder, size, radius } from "./config";
 import { landscape } from "./land";
 import { stream } from "./stream";
+import { Walker, entrance } from "./walk";
 const $ = (s) => document.getElementById(s);
 createIcons({
   icons: {
@@ -107,6 +108,8 @@ async function main() {
     welcome = welcome && !localStorage.getItem("entered");
   } catch {}
   let walking = false,
+    walker,
+    jump = false,
     yaw = 0,
     pitch = 0,
     move = 0,
@@ -304,7 +307,10 @@ async function main() {
     setOverview(false);
     if (walking) {
       walking = false;
+      walker = null;
+      clearMovement();
       camera.near = 1;
+      camera.fov = 49;
       resize();
       home();
       choose(current);
@@ -337,24 +343,39 @@ async function main() {
     setOverview(false);
     reader.close();
     destination = null;
+    interacting = false;
+    plots.keyboard([]);
+    clearMovement();
     walking = true;
-    camera.position.copy(select.position);
-    camera.position.y = 1.75;
-    camera.position.z += 44;
-    yaw = 0;
-    pitch = 0.16;
-    move = 0;
-    camera.near = 0.12;
+    const entry = entrance(select.position, claimed.get(current)?.creation);
+    walker = new Walker(entry.x, entry.z);
+    camera.position.copy(walker.eye);
+    controls.target.copy(walker.feet);
+    yaw = entry.yaw;
+    pitch = 0.11;
+    camera.near = 0.08;
+    camera.fov = 68;
+    canvas.focus({ preventScroll: true });
     resize();
     modes();
-    notify("Drag to look. Use WASD or the arrows to walk.");
+    notify(
+      matchMedia("(pointer: coarse)").matches
+        ? "Drag to look. Hold the arrows to walk. Tap Jump for ledges."
+        : "WASD or arrows to walk · Shift to run · Space to jump",
+    );
+  };
+  $("jump").onpointerdown = () => {
+    jump = true;
+  };
+  $("jump").onclick = (e) => {
+    if (e.detail === 0) jump = true;
   };
   for (const [id, v] of [
     ["forward", 1],
     ["backward", -1],
   ]) {
     $(id).onpointerdown = (e) => {
-      e.target.setPointerCapture(e.pointerId);
+      e.currentTarget.setPointerCapture(e.pointerId);
       move = v;
     };
     $(id).onlostpointercapture = () => (move = 0);
@@ -582,8 +603,13 @@ async function main() {
     hover.visible = false;
   };
   const held = new Set();
+  function clearMovement() {
+    held.clear();
+    move = 0;
+    jump = false;
+  }
   document.addEventListener("visibilitychange", () => {
-    if (document.hidden) held.clear();
+    if (document.hidden) clearMovement();
   });
   window.onkeydown = (e) => {
     if ($("modal").open || $("comparison")?.open) return;
@@ -595,6 +621,12 @@ async function main() {
       explore();
     }
     if (e.target.matches("input, select, textarea")) return;
+    if (walking && e.key === " " && !e.target.closest("button, a")) {
+      e.preventDefault();
+      if (!e.repeat) jump = true;
+      return;
+    }
+    if (walking && e.key.startsWith("Arrow")) e.preventDefault();
     if (
       interacting &&
       ["ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", " "].includes(e.key)
@@ -604,7 +636,7 @@ async function main() {
       held.add(e.key.toLowerCase());
   };
   window.onkeyup = (e) => held.delete(e.key.toLowerCase());
-  window.onblur = () => held.clear();
+  window.onblur = clearMovement;
   const stackedIntro = () => innerWidth <= 740 && innerHeight > 535;
   function resize() {
     camera.aspect = innerWidth / innerHeight;
@@ -703,7 +735,7 @@ async function main() {
     last = now;
     controls.maxDistance = overview ? 3400 : 1550;
     if (fixed) {
-      plots.update(now, controls.target, camera.position);
+      plots.update(now, controls.target, camera.position, walking);
       update(now * 0.001, camera);
       return;
     }
@@ -720,15 +752,20 @@ async function main() {
           : Math.max(270, 365 / camera.aspect),
       );
     } else if (walking) {
-      const drive = Number(held.has("s")) - Number(held.has("w")) - move;
-      p.set(
-        Number(held.has("d")) - Number(held.has("a")),
-        0,
-        drive,
-      ).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
-      camera.position
-        .addScaledVector(p.normalize(), delta * (held.has("shift") ? 42 : 13))
-        .clampScalar(-448, 448);
+      const groups = plots.walkingSurfaces(walker.feet);
+      if (groups && !$("modal").open && !$("comparison")?.open) {
+        p.set(
+          Number(held.has("d") || held.has("arrowright")) -
+            Number(held.has("a") || held.has("arrowleft")),
+          0,
+          Number(held.has("s") || held.has("arrowdown")) -
+            Number(held.has("w") || held.has("arrowup")) -
+            move,
+        ).applyAxisAngle(T.Object3D.DEFAULT_UP, yaw);
+        p.normalize().multiplyScalar(held.has("shift") ? 14 : 5.5);
+        camera.position.copy(walker.update(groups, p, delta, jump));
+        jump = false;
+      }
       camera.rotation.set(pitch, yaw, 0, "YXZ");
       controls.target.set(camera.position.x, 0, camera.position.z);
     } else if (!recording) {
@@ -763,7 +800,7 @@ async function main() {
         ),
       );
     update(now * 0.001, camera);
-    plots.update(now, controls.target, camera.position);
+    plots.update(now, controls.target, camera.position, walking);
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
     renderer.render(scene, camera);
     p.copy(select.position).project(camera);

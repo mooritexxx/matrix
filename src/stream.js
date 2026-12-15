@@ -1,5 +1,6 @@
 import * as T from "three";
-import { shapes, validateFrame } from "./validate";
+import { size } from "./config.js";
+import { shapes, validateFrame } from "./validate.js";
 
 function renderPart(p) {
   const g = new T.BufferGeometry();
@@ -75,6 +76,27 @@ function apply(group, frame, positions) {
     o.visible = !!m[20];
   });
 }
+export function plotGroup(data, point) {
+  const group = new T.Group();
+  for (const part of data.parts) {
+    const object = renderPart(part);
+    object.userData.dynamic = part.dynamic;
+    group.add(object);
+  }
+  group.position.copy(point);
+  apply(group, data.frame);
+  return group;
+}
+
+function nearby(point, target) {
+  // Include the next plot before a sprint can cross its edge.
+  const reach = size / 2 + 2;
+  return (
+    Math.abs(point.x - target.x) <= reach &&
+    Math.abs(point.z - target.z) <= reach
+  );
+}
+
 export function stream(scene, tiles, manifest, notify, note = () => {}) {
   let disposed = false,
     keys = [];
@@ -117,15 +139,8 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
         part.dynamic ? part.positions : null,
       );
       validateFrame(data.frame, p.boxes);
-      const g = new T.Group();
-      for (const part of data.parts) {
-        const o = renderPart(part);
-        o.userData.dynamic = part.dynamic;
-        g.add(o);
-      }
-      g.position.copy(p.point);
+      const g = plotGroup(data, p.point);
       g.userData.key = p.key;
-      apply(g, data.frame);
       p.static = data.frame;
       p.marker.visible = false;
       p.group = g;
@@ -206,12 +221,21 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       markerMat.dispose();
     },
     objects: () => builds.map((p) => p.group).filter(Boolean),
+    walkingSurfaces(point) {
+      const groups = [];
+      for (const p of builds) {
+        if (!nearby(p.point, point)) continue;
+        if (p.group) groups.push(p.group);
+        else if (!p.failed) return null;
+      }
+      return groups;
+    },
     click(key, point) {
       const p = builds.find((p) => p.key === key);
       if (p?.group) note(p.hz);
       if (p?.worker) p.click = point.clone().sub(p.point).toArray();
     },
-    update(now, target, eye) {
+    update(now, target, eye, onFoot = false) {
       if (now - last > 300) {
         last = now;
         for (const p of builds) p.dist = p.point.distanceTo(target);
@@ -236,6 +260,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
         for (const [i, p] of builds.entries()) {
           const detail =
             i === 0 ||
+            (onFoot && nearby(p.point, target)) ||
             (i < (small ? 9 : 20) &&
               p.dist < 340 &&
               (p.bytes ?? 0) <= bytes &&

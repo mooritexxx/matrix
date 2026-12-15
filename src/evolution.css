@@ -279,8 +279,8 @@ body.welcome .brand img {
 #move {
   position: fixed;
   left: var(--pad);
-  bottom: 160px;
-  flex-direction: column;
+  bottom: calc(var(--pad) + 82px + env(safe-area-inset-bottom));
+  gap: 6px;
 }
 #move button {
   font-size: 25px;
@@ -289,6 +289,22 @@ body.welcome .brand img {
   background: #102827dd;
   border-radius: 14px;
   touch-action: none;
+  user-select: none;
+  border: 1px solid #ffffff30;
+}
+#move #jump {
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--gold);
+  width: 72px;
+}
+body:has(#drawer:not([hidden])) #move {
+  visibility: hidden;
+}
+@media (max-width: 800px) {
+  #move {
+    bottom: calc(var(--pad) + 138px + env(safe-area-inset-bottom));
+  }
 }
 #toast {
   z-index: 9;

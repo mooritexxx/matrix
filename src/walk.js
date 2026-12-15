@@ -1,0 +1,278 @@
+import { Box3, Matrix4, Triangle, Vector3 } from "three";
+import { radius, size } from "./config.js";
+
+const halfWidth = 0.22,
+  height = 1.87,
+  eye = 1.72;
+const step = 0.74,
+  gravity = 12,
+  skin = 0.002;
+const slopeLimit = Math.cos((52 * Math.PI) / 180);
+const limit = (radius + 0.5) * size - 2;
+const clamp = (value) => Math.max(-limit, Math.min(limit, value));
+
+// Cache only a small patch of the actual rendered triangles. A mesh can
+// contain an entire building, including its interior, stairs and railings.
+const matrix = new Matrix4(),
+  box = new Box3();
+const tri = new Triangle(),
+  normal = new Vector3();
+function collect(mesh, region) {
+  const g = mesh.geometry,
+    positions = g.attributes.position;
+  const faces = [];
+  if (!g.boundingBox || mesh.userData.dynamic) g.computeBoundingBox();
+  for (let i = 0; i < (mesh.isInstancedMesh ? mesh.count : 1); i++) {
+    if (mesh.isInstancedMesh) {
+      mesh.getMatrixAt(i, matrix);
+      matrix.premultiply(mesh.matrixWorld);
+    } else matrix.copy(mesh.matrixWorld);
+    if (!box.copy(g.boundingBox).applyMatrix4(matrix).intersectsBox(region))
+      continue;
+    const count = g.index?.count ?? positions.count;
+    for (let k = 0; k + 2 < count; k += 3) {
+      tri.a
+        .fromBufferAttribute(positions, g.index ? g.index.getX(k) : k)
+        .applyMatrix4(matrix);
+      tri.b
+        .fromBufferAttribute(positions, g.index ? g.index.getX(k + 1) : k + 1)
+        .applyMatrix4(matrix);
+      tri.c
+        .fromBufferAttribute(positions, g.index ? g.index.getX(k + 2) : k + 2)
+        .applyMatrix4(matrix);
+      const { a, b, c } = tri;
+      box.makeEmpty().expandByPoint(a).expandByPoint(b).expandByPoint(c);
+      if (!box.intersectsBox(region)) continue;
+      tri.getNormal(normal);
+      if (!normal.lengthSq()) continue;
+      faces.push({
+        vertices: [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z],
+        left: box.min.x,
+        right: box.max.x,
+        back: box.min.z,
+        front: box.max.z,
+        bottom: box.min.y,
+        top: box.max.y,
+        walkable: Math.abs(normal.y) >= slopeLimit,
+        nx: normal.x,
+        nz: normal.z,
+        low: 0,
+        high: 0,
+      });
+    }
+  }
+  return {
+    faces,
+    matrix: mesh.matrixWorld.clone(),
+    version: positions.version,
+    instances: mesh.instanceMatrix?.version,
+  };
+}
+
+// Clip a triangle to the player's footprint. Its remaining vertical span
+// distinguishes tread, wall and ceiling, even on thin or double-sided meshes.
+const scratch = [new Float64Array(27), new Float64Array(27)];
+function clip(face, x, z) {
+  if (
+    x + halfWidth < face.left ||
+    x - halfWidth > face.right ||
+    z + halfWidth < face.back ||
+    z - halfWidth > face.front
+  )
+    return false;
+  let input = face.vertices,
+    n = 9;
+  for (let plane = 0; plane < 4; plane++) {
+    const axis = plane < 2 ? 0 : 2,
+      sign = plane % 2 ? 1 : -1;
+    const edge = (axis === 0 ? x : z) + sign * halfWidth;
+    const output = scratch[plane % 2];
+    let used = 0,
+      prev = n - 3,
+      a = (input[prev + axis] - edge) * sign;
+    for (let j = 0; j < n; j += 3) {
+      const b = (input[j + axis] - edge) * sign;
+      if (a > 0 !== b > 0) {
+        const t = a / (a - b);
+        for (let k = 0; k < 3; k++)
+          output[used++] =
+            input[prev + k] + (input[j + k] - input[prev + k]) * t;
+      }
+      if (b <= 0) for (let k = 0; k < 3; k++) output[used++] = input[j + k];
+      prev = j;
+      a = b;
+    }
+    if (!used) return false;
+    n = used;
+    input = output;
+  }
+  face.low = face.high = input[1];
+  for (let j = 4; j < n; j += 3) {
+    face.low = Math.min(face.low, input[j]);
+    face.high = Math.max(face.high, input[j]);
+  }
+  return true;
+}
+
+export function entrance(center, creation) {
+  const yaw = ((creation?.angle ?? 45) * Math.PI) / 180;
+  const x = Math.sin(yaw),
+    z = Math.cos(yaw);
+  const distance = (size / 2 - 10) / Math.max(Math.abs(x), Math.abs(z));
+  return { yaw, x: center.x + x * distance, z: center.z + z * distance };
+}
+
+export class Walker {
+  constructor(x, z) {
+    this.feet = new Vector3(x, 0, z);
+    this.eye = new Vector3(x, eye, z);
+    this.speedY = 0;
+    this.grounded = false;
+    this.spawn = true;
+    this.cache = new WeakMap();
+    this.region = new Box3();
+    this.patches = [];
+    this.contacts = [];
+  }
+
+  sync(groups) {
+    const p = this.feet;
+    if (!this.region.containsPoint(p)) {
+      this.region.setFromCenterAndSize(p, new Vector3(5, 5, 5));
+      this.nearby = this.region
+        .clone()
+        .expandByVector(new Vector3(1.5, 6, 1.5));
+      this.cache = new WeakMap();
+    }
+    this.patches.length = 0;
+    for (const group of groups) {
+      group.updateMatrixWorld();
+      for (const mesh of group.children) {
+        if (
+          !mesh.isMesh ||
+          !mesh.visible ||
+          mesh.material.wireframe ||
+          mesh.material.opacity < 0.5
+        )
+          continue;
+        let patch = this.cache.get(mesh);
+        if (
+          !patch ||
+          !patch.matrix.equals(mesh.matrixWorld) ||
+          patch.version !== mesh.geometry.attributes.position.version ||
+          patch.instances !== mesh.instanceMatrix?.version
+        ) {
+          patch = collect(mesh, this.nearby);
+          this.cache.set(mesh, patch);
+        }
+        if (patch.faces.length) this.patches.push(patch.faces);
+      }
+    }
+  }
+
+  // The ground is always at zero. A high bridge stays overhead until
+  // reached from a ramp, steps or a jump.
+  sample(x, z, reach) {
+    let floor = 0;
+    this.contacts.length = 0;
+    for (const faces of this.patches)
+      for (const f of faces) {
+        if (f.bottom > reach + height + 1 || !clip(f, x, z)) continue;
+        // The bevel of a short step can meet the foot before its top.
+        const lip = f.top - f.bottom <= step && f.top <= reach + skin;
+        if ((f.walkable || lip) && f.high <= reach + skin)
+          floor = Math.max(floor, f.high);
+        this.contacts.push(f);
+      }
+    return floor;
+  }
+
+  obstacle(y) {
+    return this.contacts.find(
+      (f) => f.high > y + skin && f.low < y + height - skin,
+    );
+  }
+
+  move(dx, dz, slide = true) {
+    const p = this.feet,
+      x = clamp(p.x + dx),
+      z = clamp(p.z + dz);
+    const floor = this.sample(x, z, p.y + (this.grounded ? step : 0));
+    const f = this.obstacle(Math.max(floor, p.y));
+    if (f) {
+      // Preserve the component parallel to the wall, including diagonal walls.
+      const length = f.nx * f.nx + f.nz * f.nz;
+      if (slide && length > 0.0001) {
+        const along = (dx * f.nx + dz * f.nz) / length;
+        const sx = dx - along * f.nx,
+          sz = dz - along * f.nz;
+        if (sx * sx + sz * sz > 1e-9) this.move(sx, sz, false);
+      }
+      return;
+    }
+    p.x = x;
+    p.z = z;
+    if (this.grounded && floor >= p.y - step) p.y = floor;
+  }
+
+  update(groups, velocity, dt, jump = false) {
+    const p = this.feet;
+    this.sync(groups);
+    if (this.spawn) {
+      // If the entry touches a steep rim or post, prefer clear ground
+      // within the first patch rather than starting embedded in a wall.
+      const x = p.x,
+        z = p.z;
+      search: for (let r = 0; r <= 3; r += 0.5) {
+        for (let i = 0; i < (r ? 8 : 1); i++) {
+          const a = (i * Math.PI) / 4;
+          p.set(x + Math.sin(a) * r, 0, z - Math.cos(a) * r);
+          // Prefer a path under a bridge to spawning on its deck.
+          p.y = this.sample(p.x, p.z, height - 2 * skin);
+          if (!this.obstacle(p.y)) break search;
+          p.y = this.sample(p.x, p.z, 4);
+          if (!this.obstacle(p.y)) break search;
+        }
+      }
+      this.eye.y = p.y + eye;
+      this.grounded = true;
+      this.spawn = false;
+    }
+    if (jump && this.grounded) {
+      this.speedY = 5.9;
+      this.grounded = false;
+    }
+    // Bound each sweep to less than half the footprint so even sprinting
+    // at low frame rates cannot skip a thin riser or wall.
+    const duration = Math.min(0.075, Math.max(0, dt));
+    const count = Math.max(1, Math.ceil(duration * 120));
+    const h = duration / count;
+    for (let i = 0; i < count; i++) {
+      if (velocity.x || velocity.z) this.move(velocity.x * h, velocity.z * h);
+      const floor = this.sample(p.x, p.z, p.y + (this.grounded ? step : 0));
+      let ceiling = Infinity;
+      for (const f of this.contacts)
+        if (f.low >= p.y + height - skin) ceiling = Math.min(ceiling, f.low);
+      this.speedY = Math.max(-36, this.speedY - gravity * h);
+      const y = p.y + this.speedY * h;
+      this.grounded = y <= floor + skin && this.speedY <= 0;
+      if (this.grounded) {
+        p.y = floor;
+        this.speedY = 0;
+      } else if (y + height > ceiling) {
+        p.y = ceiling - height;
+        this.speedY = 0;
+      } else p.y = y;
+      this.eye.x = p.x;
+      this.eye.z = p.z;
+      // Smooth the camera on stairs without delaying physical contact.
+      const target = p.y + eye;
+      const smooth = target + (this.eye.y - target) * Math.exp(-h * 16);
+      this.eye.y = Math.min(
+        ceiling - 0.14,
+        Math.max(target - 0.5, Math.min(target + 0.5, smooth)),
+      );
+    }
+    return this.eye;
+  }
+}

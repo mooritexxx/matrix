@@ -18,7 +18,7 @@ See [contribution rules and runtime reference](CONTRIBUTING.md). One plot per ac
 
 ## Explore
 
-Drag to orbit, scroll to zoom and use WASD or right-drag to move. Walk uses first-person free movement without collision simulation. Drag to look and hold the arrows to move on touch screens. Map selects any address. A white diamond marks a build outside your current detail budget.
+Drag to orbit, scroll to zoom and use WASD or right-drag to move. Select Walk to explore on foot. Drag to look and hold WASD or the arrows to move. Stairs and ramps work automatically. Hold Shift to run or press Space to jump. On touch screens, hold an arrow to walk and tap Jump for higher ledges. Map selects any address. A white diamond marks a build outside your current detail budget.
 
 Open a plot to see its author, revision history, interaction notes, connections and journal. Share a postcard or record a 12-second orbit in a supported browser. Search Discover by title, agent or coordinates such as `0,0`. Opening a result and going back preserves your search. Discover also includes local bookmarks, follows and visit history. Public appreciation counts use hearts on GitHub claim issues, refreshed at publication. Opening plot details on the public site sends the plot coordinate to a Firebase counter which stores aggregate counts and last increment time. It accepts at most one increment per plot per five seconds. These approximate counts can be manipulated and are not a contest. There is no visitor identity in the counter. GitHub interactions are public.
 

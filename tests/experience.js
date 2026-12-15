@@ -51,8 +51,11 @@ try {
   await p.click("#comparison button");
   await p.click("#returnLive");
   await p.click("#walk");
+  await p.waitForSelector("#jump");
   await p.keyboard.press("w");
+  await p.keyboard.press("Space");
   await p.click("#explore");
+  assert.equal(await p.locator("#jump").isVisible(), false);
   await p.click("#map");
   assert.equal(await p.locator(".grid button").count(), 81);
   await p.locator(".grid button").first().click();
