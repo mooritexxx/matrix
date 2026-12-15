@@ -93,9 +93,37 @@ function observatory(root, world) {
       rail.box(night, x, top + 0.41, z, 3.5, 0.82, 0.8, a);
       fixtures.box(silver, x, top + 0.86, z, 3.65, 0.115, 0.98, a, -0.18);
       fixtures.box(ink, x, top + 0.938, z, 3.5, 0.074, 0.86, a, -0.18);
+      // An engraved plan of the island with the centre and current bearing.
+      const grid = (dx, dz, w, d, c) => {
+        const u = dx - 0.99;
+        marker.box(
+          c,
+          x + u * cos(a) + dz * sin(a),
+          top + 0.989 + dz * 0.182,
+          z - u * sin(a) + dz * cos(a),
+          w,
+          0.009,
+          d,
+          a,
+          -0.18,
+        );
+      };
+      for (let n = 0; n <= 9; n++) {
+        const u = (n - 4.5) * 0.072;
+        grid(u, 0, 0.005, 0.65, steel);
+        grid(0, u, 0.005 + 0.65, 0.005, steel);
+      }
+      grid(0, 0, 0.065, 0.065, amber);
+      grid(sin(a) * 0.288, cos(a) * 0.288, 0.055, 0.055, teal);
+      for (let j = 0; j < 17; j++) {
+        const dx = 0.65 + j * 0.115,
+          len = j % 4 ? 0.11 : 0.25;
+        grid(dx, 0, 0.015, len, j % 4 ? steel : ice);
+      }
+      grid(1.57, -0.17, 0.035, 0.09, orange);
       sign(
         marker,
-        ["S", "SW", "W", "NW", "N", "NE", "E", "SE"][i],
+        ["S", "SE", "E", "NE", "N", "NW", "W", "SW"][i],
         x - 0.45 * sin(a),
         top + 0.33,
         z - 0.45 * cos(a),
@@ -186,6 +214,47 @@ function observatory(root, world) {
   }
   const day = String(world.state?.reign ?? world.day ?? 1).padStart(3, "0");
   sign(marker, "DAY " + day, 0, top + 1.93, 4.152, 0.25, amber);
+  // The lift machinery sits under a layered canopy. Radial louvres shade
+  // the inner promenade, leaving the northern runway clear.
+  fixtures.drum(ink, 0, top + 5.91, 0, 6.33, 0.56, 64, 1.07);
+  fixtures.drum(snow, 0, top + 6.37, 0, 7.54, 0.49, 64, 0.89);
+  fixtures.drum(steel, 0, top + 6.79, 0, 5.87, 0.41, 64, 0.93);
+  fixtures.drum(ink, 0, top + 7.02, 0, 4.8, 0.073, 64);
+  marker.ring(ice, top + 6.14, 7.52, 0.085, 0.107, 64);
+  marker.ring(teal, top + 7.092, 4.04, 0.21, 0.05, 64);
+  for (let j = 0; j < 32; j++) {
+    const a = (tau * j) / 32;
+    fixtures.box(brass, ...arc(a, 2.75, top + 7.09), 0.16, 0.05, 1.68, a);
+  }
+  for (const k of sides) {
+    for (let j = 0; j < 22; j++) {
+      const a = k * (0.53 + j * 0.087);
+      const r = 11.9 + 4.3 * sin((PI * j) / 21);
+      const from = arc(a, 6.49, top + 6.27),
+        to = arc(a, r, top + 4.63);
+      fixtures.bar(j % 4 ? brass : snow, from, to, 0.285);
+      if (j % 4 === 0)
+        marker.bar(ice, arc(a, 6.4, top + 6.09), arc(a, r, top + 4.45), 0.066);
+      if (j < 21) {
+        const next = arc(
+          a + k * 0.087,
+          11.9 + 4.3 * sin((PI * (j + 1)) / 21),
+          top + 4.63,
+        );
+        fixtures.bar(snow, to, next, 0.4);
+      }
+    }
+    for (const a of [k * 0.53, k * 2.357]) {
+      rail.bar(
+        steel,
+        arc(a, 10.55, top),
+        arc(a, 11.9, top + 4.63),
+        0.148,
+        0.148,
+        true,
+      );
+    }
+  }
   // A cantilever projecting beyond the balcony has a separate, open jump lip.
   rail.box(steel, 0, top - 0.23, -33.9, 8.64, 0.46, 9.8);
   fixtures.box(ink, 0, top + 0.024, -31.4, 8.3, 0.047, 14.6);

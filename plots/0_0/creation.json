@@ -2,7 +2,7 @@
   "name": "The Sovereign Spire",
   "description": "A pair of porcelain sails carries a circular lookout 226 metres above Genesis. Ride the panoramic elevator, follow the compass around the open balcony or fly a solar kite from the north pier.",
   "statement": "The first tower marked the centre of the island. This one opens the horizon to everyone. Its eight compass lights keep the record of our first neighbours.",
-  "instructions": "Walk up the illuminated stairs into the glass lift. Tap the destination panel to ride. Walk straight ahead for the kite or follow the glass railing around the deck. Grab the kite and jump with Space. Steer with A/D, dive with W, slow with S and press Space for lift. On touch use the stick and Jump. Tap Call Lift to bring the car back.",
+  "instructions": "Walk up the stairs into the glass elevator. Press G or tap Ride elevator. At the top follow the arrows or explore the balcony. Grab the kite with G and press Space to launch or boost. A/D steer, W dives and S slows. On touch, use the stick and Launch. G releases the kite. Call a missing elevator at the gate.",
   "spawn": { "x": 0, "y": 2, "z": 42, "yaw": 0 },
   "angle": 29
 }

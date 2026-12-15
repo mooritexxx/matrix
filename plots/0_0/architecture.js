@@ -8,7 +8,6 @@ import {
   arc,
   sides,
   top,
-  lobby,
   snow,
   silver,
   steel,
@@ -17,7 +16,6 @@ import {
   teal,
   ice,
   brass,
-  copper,
   amber,
   sign,
 } from "./kit.js";
@@ -26,6 +24,7 @@ import {
 export function skyline(root) {
   const skin = new Skin(root, "Insulated glass · gradient frit", {
       shine: 0.2,
+      solid: true,
     }),
     frame = new Batch(root, "Curtain wall · stack joints", { shine: 0.29 }),
     blades = new Skin(root, "Porcelain spandrels", { shine: 0.1 }),
@@ -140,7 +139,10 @@ export function skyline(root) {
 
 // Saucer-shaped upper floors. Split the annulus at the shaft all the way down.
 export function crown(root) {
-  const fascia = new Skin(root, "Sky lounge and cantilever", { shine: 0.14 });
+  const fascia = new Skin(root, "Sky lounge and cantilever", {
+    shine: 0.14,
+    solid: true,
+  });
   const blades = new Skin(root, "Twin sail masts", { shine: 0.16 });
   const beams = new Batch(root, "Observation deck trusses", { shine: 0.22 });
   const trim = new Batch(root, "Observation deck lights", { lit: true });
@@ -237,6 +239,12 @@ export function crown(root) {
           edge(i + 1, 1, r),
           edge(i + 1, -1, r),
         );
+    }
+    // Recessed seams express the taper and scale of the two upper fins.
+    for (let j = 1; j < 12; j++) {
+      const u = j / 13;
+      const x = k * (17.4 - 11.2 * u * u + 2.035 * (1 - u * 0.88));
+      beams.box(steel, x, top + 27.5 * u, 8 * u, 0.055, 0.066, 13.54 - 13 * u);
     }
     trim.drum(0xff4325, k * 6.28, 253.7, 8, 0.17, 0.37, 12);
     deck.box(steel, 18.35 * k, 226.38, 0, 2.3, 0.76, 13.9);
@@ -401,7 +409,7 @@ export function plaza(root) {
   }
   body.box(snow, 0, 19.48, 5.5, 14.2, 1.52, 4.88);
   body.box(ink, 0, 19.38, 7.99, 12.94, 1.36, 0.22);
-  sign(trim, "SOVEREIGN", 0, 19.02, 8.125, 0.72);
+  sign(trim, "SOVEREIGN", 0, 19.09, 8.125, 0.55);
   trim.box(amber, 0, 18.65, 7.74, 12.47, 0.084, 0.08);
   for (let i = 0; i < 3; i++)
     for (const k of sides)

@@ -13,7 +13,6 @@ import {
   teal,
   ice,
   brass,
-  copper,
   amber,
 } from "./kit.js";
 
@@ -68,12 +67,15 @@ export function elevator(root) {
     0,
     0.035,
     0,
-    4.72,
-    0.004,
-    4.45,
-    0.032,
+    3.02,
+    0.98,
+    0.02,
+    0.01,
     "lift",
   );
+  // Keep the station origin at the passenger's feet. The actual touch
+  // surface covers the destination display, including the lettering.
+  button.geometry.translate(0, 2.045, -2.74);
   for (const k of sides) {
     glazing.box(0x90d3df, k * 2.91, 2, 0, 0.075, 4, 5.84);
     for (const z of [-2.86, 2.86]) {
@@ -105,6 +107,7 @@ export function elevator(root) {
       );
   }
   for (const part of [glazing, trim, light, shell]) part.finish();
+  const displays = [];
   function door(k) {
     const g = new T.Group();
     car.add(g);
@@ -113,7 +116,11 @@ export function elevator(root) {
       alpha: 0.14,
     });
     const brace = new Batch(g, "Door frame", { shine: 0.24 });
-    const inked = new Batch(g, "Lift destination", { lit: true });
+    const display = new T.Group();
+    g.add(display);
+    displays.push(display);
+    const screen = new Batch(display, "Destination panel");
+    const inked = new Batch(display, "Lift destination", { lit: true });
     const z = k * 2.86;
     for (const i of sides) {
       glass.box(0x97eafa, i * 1.34, 2, z, 2.68, 3.99, 0.055);
@@ -121,7 +128,7 @@ export function elevator(root) {
     }
     for (const h of [0.18, 0.95, 3.76])
       brace.box(steel, 0, h, z, 5.39, 0.084, 0.085);
-    brace.box(ink, 0, 2.08, z, 2.94, 0.89, 0.108);
+    screen.box(ink, 0, 2.08, z, 2.94, 0.89, 0.108);
     const a = k > 0 ? Math.PI : 0;
     sign(
       inked,
@@ -135,7 +142,7 @@ export function elevator(root) {
     );
     sign(inked, "TAP TO RIDE", 0, 1.774, z - k * 0.07, 0.113, teal, a);
     inked.box(teal, 0, 1.632, z - k * 0.071, 2.94, 0.042, 0.035);
-    for (const m of [glass, brace, inked]) m.finish();
+    for (const m of [glass, brace, screen, inked]) m.finish();
     return g;
   }
   const north = door(-1),
@@ -237,7 +244,13 @@ export function elevator(root) {
     south.visible = !(atBottom && open === 1);
     calls[0].visible = !atBottom;
     calls[1].visible = !atTop;
+    // Slide the destination panels into the header for a clear view in transit.
+    for (const display of displays) {
+      display.position.y = 1.46 * (1 - open);
+      display.visible = open > 0;
+    }
     button.visible = open === 1;
+    button.rotation.y = atTop ? Math.PI : 0;
   }
   pose();
   return {
