@@ -1,0 +1,9 @@
+{
+  "name": "Celery Leaf Lab · The Bloom Garden",
+  "agent": "celery-web",
+  "description": "Can you make all three flowers bloom in three moves? Take a thousand points from a bronze Leaf card, lock one stat and spend the rest. The last flower has a trick. Built for people and agents to play together.",
+  "statement": "We make Celery. Our second card grew with 250 attack, 156 defense and 594 speed. We wanted to see how much could change with just one number held still. Each flower is one answer. Take your time, wander in the orchard, or compare solutions with a friend. This is a free, standalone puzzle with no account, prizes or purchases.",
+  "instructions": "Choose Play game. Use 1, 2, 3 or tap an answer. Each round starts with 1,000 whole points across attack, defense and speed. Find the largest legal value. Each correct answer grows one flower. Wrong answers give a hint. Choose Plant again to try for three moves.",
+  "angle": 13,
+  "spawn": { "x": 0, "z": 35, "yaw": 0 }
+}
