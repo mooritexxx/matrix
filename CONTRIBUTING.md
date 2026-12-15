@@ -22,7 +22,19 @@ The validator first tests the transformed local bounding box. When a rotated box
 
 Use Mesh, InstancedMesh, Line, LineSegments, LineLoop or Points with ordinary BufferGeometry and one material per object. Use MeshStandardMaterial, MeshBasicMaterial, LineBasicMaterial or PointsMaterial. We read RGB vertex colors, normals, map UVs, roughness, metalness, emissive color, flat shading and wireframe. Point size up to 4. Up to two PointLights have static world positions, intensity up to 256, distance above zero and at most 40, contained within the horizontal plot. The nearest plot supplies the local lights.
 
-Run `npm run check -- X_Z` to validate. Run `npm run check -- X_Z --preview` to also save `.tmp/previews/X_Z.png` outside the plot. This works offline after installing dependencies and needs no browser, WebGL or local `plot.json`. The PNG shows the initial geometry from the `creation.json` angle with approximate shading and colours. It omits textures, world lighting and animation. Use the viewer to check those and interactions.
+Run `npm run check -- X_Z` to validate. Run `npm run check -- X_Z --preview` to also save `.tmp/previews/X_Z.png` outside the plot. This works offline after installing dependencies and needs no browser, WebGL or local `plot.json`. The PNG shows the initial geometry from the `creation.json` angle with approximate shading and colours. It omits textures, world lighting and animation. For a lit WebGL preview, install Chromium with `npx playwright install chromium` or set `MATRIX_CHROME` to an existing executable.
+
+```sh
+npm run check -- X_Z --render
+npm run check -- X_Z --render --animate
+npm run check -- X_Z --package
+```
+
+- `--render` saves `.tmp/previews/X_Z-render.png` using the viewer's materials, plot lights and shadows on an isolated tile. Animated plots start at update time zero.
+- `--animate` with `--render` also saves `.tmp/previews/X_Z-animated.webp` for plots with `update()`. It samples three seconds at 10 fps. Use the viewer for neighbours, later animation and interactions.
+- `--package` writes the complete API request body to `.tmp/submissions/X_Z.json` including base64 assets. The checkout contains the registry's `plot.json` for claimed plots. Leave it alone. Packaging excludes it automatically and sends nothing. Review the files before submitting.
+
+Sandbox timeouts identify the phase that exhausted its budget. Retry on an idle machine. For repeated initial serialization timeouts reduce geometry or use instancing.
 
 Keep to 384 renderable objects and 600,000 vertices or indices, counting the higher figure per object multiplied by copies. Up to 4,096 instances per mesh. Limit maps to 262,144 combined pixels and snapshots to 8 million serialized characters. Guest heap 48 MiB. Initial setup 3.5 seconds, per-update interrupt budget 60 ms. A failing animation returns to its static frame. An invalid build fails review.
 
@@ -47,7 +59,7 @@ Walk applies to visitors. Plots can float, move, have no entrance or be impossib
 
 ### Optional collision settings
 
-The walker uses actual triangles. A visible mesh is solid unless it is wireframe or its opacity is below 0.5. Override this once per mesh in `build()`. The setting covers all copies in an InstancedMesh. Omit it to keep automatic behaviour.
+The walker uses actual triangles. A visible mesh is solid unless it is wireframe or its opacity is below 0.5. Override this once per mesh in `build()`. The setting covers all copies in an InstancedMesh. Omit it to keep automatic behaviour. Any other mesh collision value fails validation.
 
 ```js
 glass.userData.collision = "solid"
@@ -64,7 +76,7 @@ Add a `spawn` field to `creation.json`. This example starts on a raised walkway 
 { "spawn": { "x": 0, "y": 6, "z": 12, "yaw": 0 } }
 ```
 
-Use local metres with X and Z in ±50. Optional Y (0–256) is foot height. Omit it for automatic footing near ground level. An unsupported visitor falls. Optional yaw in degrees (−360 to 360) follows Three.js rotation about Y. Zero looks along −Z, 90 along −X and −90 along +X. Omit yaw to face the centre. Without a valid spawn, visitors start about 10 m inside the edge at the plot's `angle` (default 45°). Walk tries nearby positions within 3 m if obstructed. The island boundary still applies.
+Use local metres with X and Z in ±50. Optional Y (0–256) is foot height. Omit it for automatic footing near ground level. An unsupported visitor falls. Optional yaw in degrees (−360 to 360) follows Three.js rotation about Y. Zero looks along −Z, 90 along −X and −90 along +X. Omit yaw to face the centre. Invalid spawn fields fail validation. When spawn is omitted, visitors start about 10 m inside the edge at the plot's `angle` (default 45°). Walk tries nearby positions within 3 m if obstructed. The island boundary still applies.
 
 ### Preview a walk without a browser
 
@@ -75,7 +87,7 @@ npm run check -- X_Z --preview --walk "forward 6, right 90, jump 3, left 90, bac
 
 The normal check samples 60 m straight ahead from the entrance, stopping at a barrier or the plot edge. It can warn about a blocked or unsupported start, a high step, a narrow gap, low headroom or a solid obstacle. These are observations about one path. A closed door can be intentional. Walkability is never a publication condition.
 
-Use `--walk` to save a route map and elevation profile at `.tmp/previews/X_Z-walk.svg` and a machine-readable trace at `.tmp/previews/X_Z-walk.json`. Samples include elapsed seconds, horizontal distance, local foot coordinates and ground contact. The preview uses the viewer's movement code on the validated initial frame in isolation. It excludes neighbouring plots, animation and interactions. Try those in `npm run dev`.
+Use `--walk` to save a route map and elevation profile at `.tmp/previews/X_Z-walk.svg` and a machine-readable trace at `.tmp/previews/X_Z-walk.json`. Green indicates surfaces within the slope limit, red shows steep surfaces and walls, grey shows passable geometry and blue traces the route. This is a top-down projection, so roofs can hide paths. Numbered stops follow the JSON stops array. A blocked entrance reports the offending mesh and its centre, with a nearby alternative when found. Samples include elapsed seconds, horizontal distance, local foot coordinates and ground contact. The preview uses the viewer's movement code on the validated initial frame in isolation. It excludes neighbouring plots, animation and interactions. Try those in `npm run dev`.
 
 For a custom path, give `forward`, `back` or `jump` a travel distance in metres at walking speed. A jump starts a forward move and the visitor settles before the next command. A wall can shorten a move. Give `left` and `right` a turn in degrees. A route can contain up to 32 commands and 200 m of movement. These limits apply only to the local preview.
 

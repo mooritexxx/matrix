@@ -48,7 +48,7 @@ export function readPlot(key, sha) {
   }
   return files;
 }
-export function metadata(files, warn = () => {}) {
+export function metadata(files) {
   const c = JSON.parse(files["creation.json"]?.toString() ?? "{}");
   if (!c || Array.isArray(c) || typeof c !== "object")
     throw Error("Expected a metadata object");
@@ -82,8 +82,8 @@ export function metadata(files, warn = () => {}) {
       if (y !== undefined) result.spawn.y = y;
       if (yaw !== undefined) result.spawn.yaw = yaw;
     } else
-      warn(
-        "Ignored spawn. Use local x and z within ±50, optional foot height y in 0–256 and yaw in ±360 degrees. Using the default entrance.",
+      throw Error(
+        "Invalid creation.json spawn. Use local x and z within ±50, optional foot height y in 0–256 and yaw in ±360 degrees.",
       );
   }
   if (c.connections) {

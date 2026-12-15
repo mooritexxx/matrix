@@ -58,19 +58,23 @@ if (process.argv[1] === import.meta.filename) {
       route = parseRoute(custom ? arg : undefined);
       flags.splice(walk, custom ? 2 : 1);
     }
-    if (flags.some((f) => f !== "--preview"))
-      throw Error("Usage: npm run check -- X_Z [--preview] [--walk [route]]");
-    await verify(key, undefined, flags.includes("--preview"), route);
+    if (
+      flags.some(
+        (f) => !["--preview", "--render", "--animate", "--package"].includes(f),
+      ) ||
+      (flags.includes("--animate") && !flags.includes("--render"))
+    )
+      throw Error(
+        "Usage: npm run check -- X_Z [--preview] [--walk [route]] [--render [--animate]] [--package]",
+      );
+    await verify(key, undefined, flags, route);
   }
 }
-async function verify(key, sha, makePreview = false, route) {
+async function verify(key, sha, flags = [], route) {
   const files = readPlot(key, sha);
-  const hints = [];
-  const creation = metadata(files, (msg) => hints.push(msg));
-  const data = await compile(
-    pack(files, { day: 1, state: null, neighbours: {} }),
-    () => {},
-  );
+  const creation = metadata(files);
+  const source = pack(files, { day: 1, state: null, neighbours: {} });
+  const data = await compile(source, () => {});
   console.log(
     key,
     data.live ? "live" : "static",
@@ -87,7 +91,6 @@ async function verify(key, sha, makePreview = false, route) {
   // Keep suggestions outside the acceptance path, even if a preview fails.
   try {
     const report = walkPreview(data, creation, route, route ? 8000 : 1500);
-    report.warnings.unshift(...hints);
     console.log(
       "Walk (initial frame)",
       report.distance + " m travelled,",
@@ -101,17 +104,35 @@ async function verify(key, sha, makePreview = false, route) {
       fs.mkdirSync(".tmp/previews", { recursive: true });
       fs.writeFileSync(path + ".json", JSON.stringify(report, null, 2));
       const { walkDiagram } = await import("./walk-diagram.js");
-      fs.writeFileSync(path + ".svg", walkDiagram(key, report));
+      fs.writeFileSync(path + ".svg", walkDiagram(key, report, data));
       console.log("Walk preview", path + ".svg", path + ".json");
     }
   } catch (e) {
     console.warn("Walk warning (optional): Preview skipped.", e.message);
   }
-  if (makePreview) {
+  if (flags.includes("--preview")) {
     const { preview } = await import("./preview.js");
     const path = ".tmp/previews/" + key + ".png";
     fs.mkdirSync(".tmp/previews", { recursive: true });
     fs.writeFileSync(path, preview(data, creation.angle));
     console.log("Initial frame PNG", path);
+  }
+  if (flags.includes("--render")) {
+    const { renderPreview } = await import("./render.js");
+    fs.mkdirSync(".tmp/previews", { recursive: true });
+    await renderPreview(
+      ".tmp/previews/" + key,
+      source,
+      creation,
+      flags.includes("--animate"),
+    );
+  }
+  if (flags.includes("--package")) {
+    const { submissionBody } = await import("./package.js");
+    const body = submissionBody(key, files);
+    const path = ".tmp/submissions/" + key + ".json";
+    fs.mkdirSync(".tmp/submissions", { recursive: true });
+    fs.writeFileSync(path, body);
+    console.log("Local submission package", path);
   }
 }

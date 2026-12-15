@@ -1,5 +1,5 @@
 // Run the visitor controller on validated geometry only. Never load plot modules in Node.
-import { Vector3 } from "three";
+import { Vector3, Matrix4 } from "three";
 import { size } from "../src/config.js";
 import { physics } from "../src/physics.js";
 import { Walker, entrance } from "../src/walk.js";
@@ -128,19 +128,45 @@ export function walkPreview(
   }
   walker.update(groups, idle, 0);
   capture();
+  let warning = "Obstructed spawn";
+  if (walker.spawnBlocker) {
+    const { meshId, instance } = walker.spawnBlocker;
+    const index = groups[0].children.findIndex((child) => child.id === meshId);
+    const mesh = groups[0].children[index];
+    const label = String(scene.parts[index].label || "mesh")
+      .slice(0, 84)
+      .replace(/[\x00-\x1f\x7f]/g, " ");
+    const matrix = new Matrix4();
+    if (mesh.isInstancedMesh) mesh.getMatrixAt(instance, matrix);
+    const center = mesh.geometry.boundingBox
+      .clone()
+      .applyMatrix4(matrix.premultiply(mesh.matrixWorld))
+      .getCenter(new Vector3());
+    warning +=
+      " caused by " +
+      label +
+      " (#" +
+      index +
+      (mesh.isInstancedMesh ? ", instance " + instance : "") +
+      ") centred at (" +
+      center.toArray().map(round).join(", ") +
+      ")";
+  }
   if (walker.spawnBlocked)
     warnings.push(
-      "Obstructed spawn. No clear standing point found within 3 m.",
+      warning +
+        ". No clear standing point found within 3 m. Move spawn outside the object or set its collision to passable if decorative.",
     );
   else if (Math.hypot(entry.x - p.x, entry.z - p.z) > 0.01)
     warnings.push(
-      "Obstructed spawn. Walk moved the visitor to (" +
+      warning +
+        ". Walk moved the visitor to (" +
         round(p.x) +
         ", " +
         round(p.y) +
         ", " +
         round(p.z) +
-        ").",
+        "). Use these spawn coordinates if suitable.",
     );
   if (!walker.grounded)
     warnings.push("Unsupported spawn. The visitor starts in the air.");

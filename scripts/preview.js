@@ -3,19 +3,23 @@
 import { PNG } from "pngjs";
 import { Box3, Color, Matrix4, Vector3 } from "three";
 
+import { physics } from "../src/physics.js";
+import { solidSurface } from "../src/walk.js";
+import { size as plotSize } from "../src/config.js";
 const size = 768;
-export function preview(scene, angle = 32) {
+export function preview(scene, angle = 32, overhead = false) {
   const image = new PNG({ width: size, height: size });
   const depth = new Float32Array(size * size).fill(-Infinity);
   const view = new Matrix4()
-    .makeRotationX(0.36)
+    .makeRotationX(overhead ? Math.PI / 2 : 0.36)
     .multiply(new Matrix4().makeRotationY((-angle * Math.PI) / 180));
   const bounds = new Box3();
   const draws = [];
   for (let i = 0; i < scene.parts.length; i++) {
     const p = scene.parts[i],
       m = scene.frame[i];
-    if (!m[20] || !m[19]) continue;
+    const solid = p.kind === "mesh" && solidSurface(p.collision, p.wire, m[19]);
+    if (!m[20] || (!m[19] && !(overhead && solid))) continue;
     const world = view.clone().multiply(new Matrix4().fromArray(m));
     for (let j = 0; j < (p.instances?.length ?? 16); j += 16) {
       const transform = p.instances
@@ -32,15 +36,18 @@ export function preview(scene, angle = 32) {
         bounds.expandByPoint(v);
         vertices.push(v);
       }
-      draws.push({ p, color, vertices, opacity: m[19] });
+      draws.push({ p, color, vertices, solid, opacity: overhead ? 1 : m[19] });
     }
   }
-  if (bounds.isEmpty())
+  if (!overhead && bounds.isEmpty())
     throw Error("Preview needs at least one visible object in build()");
   const center = bounds.getCenter(new Vector3()),
     span = bounds.getSize(new Vector3());
-  const scale = (size * 0.88) / Math.max(span.x, span.y, 0.01);
-  for (let n = 0; n < depth.length; n++) {
+  if (overhead) center.set(0, 0, 0);
+  const scale = overhead
+    ? size / plotSize
+    : (size * 0.88) / Math.max(span.x, span.y, 0.01);
+  for (let n = 0; !overhead && n < depth.length; n++) {
     const light = 1 - Math.floor(n / size) / size;
     image.data.set(
       [15 + 20 * light, 27 + 28 * light, 38 + 35 * light, 255],
@@ -53,6 +60,7 @@ export function preview(scene, angle = 32) {
     if (x < 0 || x >= size || y < 0 || y >= size) return;
     const idx = y * size + x;
     if (z < depth[idx]) return;
+    if (overhead) image.data[4 * idx + 3] = 255;
     if (alpha >= 0.99) depth[idx] = z;
     for (let channel = 0; channel < 3; channel++) {
       const k = 4 * idx + channel;
@@ -104,7 +112,7 @@ export function preview(scene, angle = 32) {
       }
   }
   draws.sort((a, b) => b.opacity - a.opacity);
-  for (const { p, color, vertices, opacity } of draws) {
+  for (const { p, color, vertices, solid, opacity } of draws) {
     for (const point of vertices) {
       point.sub(center);
       point.x = size / 2 + point.x * scale;
@@ -119,6 +127,23 @@ export function preview(scene, angle = 32) {
         a = vertices[index],
         b = vertices[at(i + 1)],
         d = vertices[at(i + 2)];
+      if (overhead && p.kind === "mesh") {
+        const normal = u.subVectors(b, a).cross(v.subVectors(d, a)).normalize();
+        const steep =
+          Math.abs(normal.z) < Math.cos((physics.maxSlope * Math.PI) / 180);
+        const rgb = !solid
+          ? [163, 177, 183]
+          : steep
+            ? [235, 104, 91]
+            : [47, 141, 104];
+        if (!p.wire || solid) triangle(a, b, d, rgb, 1);
+        if (steep || (p.wire && !solid)) {
+          line(a, b, rgb, 1);
+          line(b, d, rgb, 1);
+          line(d, a, rgb, 1);
+        }
+        continue;
+      }
       shade.copy(color);
       if (p.colors) shade.multiply(tint.fromArray(p.colors, index * 3));
       if (p.kind === "mesh" && !p.basic) {
@@ -128,10 +153,12 @@ export function preview(scene, angle = 32) {
           .multiplyScalar(0.43 + 0.85 * Math.max(0, normal.dot(sun)))
           .add(tint.fromArray(p.emissive));
       }
-      const rgb = shade
-        .convertLinearToSRGB()
-        .toArray()
-        .map((x) => Math.min(255, Math.round(x * 255)));
+      const rgb = overhead
+        ? [163, 177, 183]
+        : shade
+            .convertLinearToSRGB()
+            .toArray()
+            .map((x) => Math.min(255, Math.round(x * 255)));
       if (p.kind === "points") {
         const r = Math.min(3, Math.round(p.size / 2));
         for (let x = -r; x <= r; x++)
