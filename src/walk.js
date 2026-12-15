@@ -324,6 +324,15 @@ export class Walker {
     for (let i = 0; i < count; i++) {
       if (velocity.x || velocity.z) this.move(velocity.x * h, velocity.z * h);
       const floor = this.sample(p.x, p.z, p.y + (this.grounded ? step : 0));
+      // A stationary rider should follow a descending floor just as a
+      // moving rider follows a step. Larger drops still use free fall.
+      if (
+        this.grounded &&
+        floor < p.y &&
+        floor >= p.y - step &&
+        !this.obstacle(floor)
+      )
+        p.y = floor;
       let ceiling = Infinity;
       for (const f of this.contacts)
         if (f.low >= p.y + height - skin) ceiling = Math.min(ceiling, f.low);

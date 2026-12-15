@@ -393,6 +393,12 @@ async function main() {
     clearKeys: () => held.clear(),
     select: (key) => choose(globalKey(key), false),
     visit: walkAt,
+    scene,
+    useStation: (object) =>
+      plots.click(
+        object.parent.userData.key,
+        object.getWorldPosition(new T.Vector3()),
+      ),
     activate: (x, y) => clickScene({ clientX: x, clientY: y }),
   });
   function walkAt(key) {
@@ -640,6 +646,7 @@ async function main() {
     );
     if (h) {
       const key = h.object.parent.userData.key;
+      if (walking && foot.pick(h.object)) return;
       if (!walking) choose(globalKey(key));
       plots.click(key, h.point);
     } else if (!walking) {
@@ -827,7 +834,9 @@ async function main() {
         ),
       );
     update(now * 0.001, camera);
-    plots.update(now, controls.target, camera.position, walking);
+    // Do not leave a rider behind while a Walk dialog has paused movement.
+    if (!walking || !foot.paused())
+      plots.update(now, controls.target, camera.position, walking);
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
     renderer.render(scene, camera);
     p.copy(select.position).project(camera);

@@ -675,3 +675,62 @@
     transition: none;
   }
 }
+
+#move #walkUse {
+  top: 73%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  gap: 9px;
+  padding: 10px 16px;
+  min-height: 44px;
+  color: #122728;
+  background: var(--gold);
+  font:
+    700 14px "Space Grotesk Variable",
+    sans-serif;
+  border: 1px solid #fff6;
+  box-shadow: 0 3px 16px #06171940;
+  border-radius: 22px;
+  white-space: nowrap;
+}
+#move #walkUse:hover {
+  background: #ffedab;
+}
+#walkUse kbd {
+  border-radius: 6px;
+  background: #122728;
+  color: white;
+  padding: 4px 7px;
+  font:
+    600 12px "Inter Variable",
+    sans-serif;
+}
+@media (pointer: coarse), (max-width: 580px) {
+  #walkUse kbd {
+    display: none;
+  }
+  #move #walkUse {
+    top: 49%;
+  }
+}
+#move:not(.kiting) :is(#kiteRelease, #kiteSpeed),
+#move.kiting :is(#walkRun, #autoWalk) {
+  display: none;
+}
+#kiteSpeed {
+  color: var(--gold);
+  min-width: 83px;
+  font-size: 13px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse), (max-width: 580px) {
+  #move #kiteSpeed {
+    display: none;
+  }
+  #move #kiteRelease {
+    width: 60px;
+    height: 60px;
+    font-size: 10px;
+  }
+}
