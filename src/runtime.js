@@ -45,7 +45,10 @@ function frame(){
 }
 globalThis.initial=()=>JSON.stringify({live:typeof plot.update==='function',parts:parts.map(shape),frame:frame(),clickTone:plot.clickTone,persistent:typeof plot.advance==='function',
  lights:lights.map(o=>[...o.matrixWorld.elements.slice(12,15),...o.color.toArray(),o.intensity,o.distance])})
-globalThis.step=(t,d,click,keys)=>{
+let previousVisit
+globalThis.step=(t,d,click,keys,visiting)=>{
+ if(typeof plot.onVisit==='function' && previousVisit!==visiting)plot.onVisit(visiting)
+ previousVisit=visiting
  if(typeof plot.onKeys==='function')plot.onKeys(keys)
  if(click&&typeof plot.onClick==='function')plot.onClick(...click)
  plot.update(t,d)
@@ -105,7 +108,7 @@ export async function sandbox(three, source) {
         until = Date.now() + 150;
         return evaluate("advance()");
       },
-      tick(t, d, click = null, keys = []) {
+      tick(t, d, click = null, keys = [], visiting = false) {
         until = Date.now() + 60;
         return evaluate(
           "step(" +
@@ -116,6 +119,8 @@ export async function sandbox(three, source) {
             JSON.stringify(click) +
             "," +
             JSON.stringify(keys) +
+            "," +
+            JSON.stringify(!!visiting) +
             ")",
         );
       },

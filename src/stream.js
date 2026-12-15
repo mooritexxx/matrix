@@ -304,6 +304,10 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
             d: Math.min(0.15, (now - p.last) / 1000),
             click: p.click ?? null,
             keys: p === builds[0] ? keys : [],
+            // A local signal only. No position or identity crosses into the plot.
+            visiting:
+              onFoot &&
+              Math.hypot(target.x - p.point.x, target.z - p.point.z) <= 42,
           });
           p.click = null;
           p.last = now;

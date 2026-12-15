@@ -103,3 +103,24 @@ test("rotated instances use composed transforms for exact bounds", async () => {
     /TorusGeometry.*Y spans -/,
   );
 });
+
+test("Walk presence is a local boolean sent on transitions before update", async () => {
+  const app = await sandbox(
+    three,
+    source +
+      `
+export function onVisit(near) {
+ if(typeof near!=="boolean" || arguments.length!==1) throw Error("Expected a single boolean")
+ obj.position.z += near ? 10 : 1
+}`,
+  );
+  try {
+    const tick = (near) => app.tick(0, 0.05, null, [], near)[0][14];
+    assert.deepEqual(
+      [tick(), tick(false), tick(true), tick(true), tick(false)],
+      [1, 1, 11, 11, 12],
+    );
+  } finally {
+    app.dispose();
+  }
+});
