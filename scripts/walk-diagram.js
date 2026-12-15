@@ -1,11 +1,14 @@
-// Standalone, offline SVG. Only the plot key and numeric controller samples
-// enter the markup. No plot-provided labels, images, scripts or links.
+import { preview } from "./preview.js";
+// Standalone, offline SVG. Embed a locally rasterized layer and numeric samples.
+// Never interpolate plot-provided labels, scripts or links.
 export function walkDiagram(
   key,
-  { samples, stops, end, distance, peak, warnings },
+  { samples, stops, end, distance, peak, warnings, entry },
+  scene,
 ) {
   const first = samples[0],
     last = samples.at(-1);
+  const layer = preview(scene, 0, true).toString("base64");
   const floor = Math.min(...samples.map((p) => p.y));
   const bottom = Math.floor(floor),
     top = Math.max(bottom + 1, Math.ceil(peak));
@@ -58,10 +61,22 @@ export function walkDiagram(
  <path d="M40 94H960 M437 126V508 M470 237H960 M40 540H960" stroke="#36504b"/>
  ${label(40, 132, "Path across the plot", 17, white, 650)}
  ${label(400, 132, "10 m grid", 14, undefined, 500, "end")}
+ <image x="40" y="148" width="360" height="360" opacity=".8" href="data:image/png;base64,${layer}"/>
  <rect x="40" y="148" width="360" height="360" fill="url(#grid)" stroke="#58706b"/>
  <path d="M40 328H400M220 148V508" stroke="#516961" stroke-dasharray="4 4"/>
  ${label(52, 172, "↑  −Z", 13)}${label(387, 494, "+X  →", 13, undefined, 500, "end")}
- <polyline points="${trace(map)}" stroke="${gold}" stroke-width="4" stroke-linejoin="round" fill="none"/>${marks(map)}
+ <polyline points="${trace(map)}" stroke="#56baff" stroke-width="4" stroke-linejoin="round" fill="none"/>${marks(map)}
+ <path transform="translate(${map(first).join(" ")}) rotate(${-entry.yaw})" d="M0 -20L6 -9H-6Z" fill="${mint}" stroke="#102522"/>
+ ${stops
+   .map((s, i) => {
+     const [x, y] = map(samples[s.sample]);
+     return (
+       dot([x, y], coral, 9) +
+       label(x, y + 4, i + 1, 11, "#102522", 700, "middle")
+     );
+   })
+   .join("")}
+ ${label(40, 528, "Walkable slope", 12, mint)}${label(144, 528, "Steep / wall", 12, coral)}${label(235, 528, "Passable", 12, "#c8d4da")}${label(332, 528, "Path", 12, "#56baff")}
  ${[
    ["Travelled", n(distance) + " m"],
    ["Peak height", n(peak) + " m"],

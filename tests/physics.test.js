@@ -37,7 +37,7 @@ test("mesh collision survives guest serialization, streaming and the Walk previe
         source(`
  block(0,2,1,6,4,.1,"passable")
  block(0,2,0,6,4,.1,"solid",.02)
- block(0,2,-1,6,4,.1,"unrecognized",.1)
+ block(0,2,-1,6,4,.1,undefined,.1)
  block(0,2,2,6,4,.1,"solid").visible=false
  `),
       ),
@@ -59,7 +59,7 @@ test("mesh collision survives guest serialization, streaming and the Walk previe
   assert.ok(w.feet.z < 199);
 });
 
-test("local spawn picks a deck and heading, with a safe fallback for invalid metadata", async () => {
+test("local spawn picks a deck and heading, and rejects invalid metadata", async () => {
   const spawn = { x: 1, y: 6, z: -1, yaw: 90 };
   const c = metadata({
     "creation.json": JSON.stringify({ spawn: { ...spawn, other: "ignored" } }),
@@ -75,21 +75,18 @@ test("local spawn picks a deck and heading, with a safe fallback for invalid met
   assert.deepEqual(report.warnings, []);
   const end = report.samples.at(-1);
   assert.deepEqual([end.x, end.y, end.z], [-2, 6, -3]);
-  const hints = [];
+
   for (const value of [
     null,
     { x: 51, z: 0 },
     { x: 1, z: 2, y: -1 },
     { x: 0, z: 0, yaw: "north" },
   ]) {
-    assert.deepEqual(
-      metadata({ "creation.json": JSON.stringify({ spawn: value }) }, (s) =>
-        hints.push(s),
-      ),
-      {},
+    assert.throws(
+      () => metadata({ "creation.json": JSON.stringify({ spawn: value }) }),
+      /Invalid creation.json spawn/,
     );
   }
-  assert.equal(hints.length, 4);
   assert.equal(
     entrance(new Vector3(), { spawn: { x: 1, z: 0 } }).yaw,
     Math.PI / 2,
@@ -112,10 +109,13 @@ test("stairs, jumps, doors and headroom use the live body dimensions", async () 
   assert.match(narrow.warnings[0], /Narrow opening/);
   const low = await preview("block(0,1.7,0,5,.2,.5)");
   assert.match(low.warnings[0], /Low headroom/);
-  const blocked = await preview("block(0,2,3,6,4,.2)");
-  assert.match(blocked.warnings[0], /Obstructed spawn/);
+  const blocked = await preview('block(0,2,3,6,4,.2).name="North gate"');
+  assert.match(
+    blocked.warnings[0],
+    /Obstructed spawn.*North gate.*centred at.*moved/,
+  );
   const inside = await preview("block(0,4,3,2,8,2)");
-  assert.match(inside.warnings[0], /Obstructed spawn/);
+  assert.match(inside.warnings[0], /Obstructed spawn.*BoxGeometry/);
 });
 
 test("advisory checks write an offline preview, with no build failure for inaccessible designs", (t) => {
@@ -129,15 +129,28 @@ test("advisory checks write an offline preview, with no build failure for inacce
   );
   fs.writeFileSync(path.join(plot, "creation.json"), JSON.stringify(creation));
   const check = fileURLToPath(new URL("../scripts/check.js", import.meta.url));
+  fs.writeFileSync(path.join(plot, "plot.json"), "{}");
   const output = execFileSync(
     process.execPath,
-    [check, "1_1", "--walk", "forward 6", "--preview"],
+    [check, "1_1", "--walk", "forward 6", "--preview", "--package"],
     { cwd, encoding: "utf8", stdio: "pipe" },
   );
   assert.match(output, /Walk preview/);
+  const body = JSON.parse(
+    fs.readFileSync(path.join(cwd, ".tmp/submissions/1_1.json")),
+  );
+  assert.equal(body.plot, "1_1");
+  assert.deepEqual(Object.keys(body.files).sort(), [
+    "creation.json",
+    "index.js",
+  ]);
   const prefix = path.join(cwd, ".tmp", "previews", "1_1");
   assert.ok(fs.existsSync(prefix + ".png"));
   assert.match(fs.readFileSync(prefix + "-walk.svg", "utf8"), /Path blocked/);
+  assert.match(
+    fs.readFileSync(prefix + "-walk.svg", "utf8"),
+    /data:image\/png;base64,/,
+  );
   const report = JSON.parse(fs.readFileSync(prefix + "-walk.json"));
   assert.equal(report.end, "obstructed");
   assert.equal(report.physics, physics.version);
@@ -145,4 +158,11 @@ test("advisory checks write an offline preview, with no build failure for inacce
   assert.match(report.warnings[0], /Solid obstruction/);
   assert.throws(() => parseRoute("forward Infinity"));
   assert.throws(() => parseRoute("forward 201"));
+});
+
+test("collision errors identify the mesh and supported values", async () => {
+  await assert.rejects(
+    compile(source('block(0,1,1,1,1,1,"maybe").name="Pier"')),
+    /Invalid collision.*Pier.*solid.*passable/,
+  );
 });

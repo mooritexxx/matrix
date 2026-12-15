@@ -131,6 +131,11 @@ export function shapes(s) {
       typeof p.label === "string"
         ? p.label.slice(0, 84).replace(/[\u0000-\u001f\u007f]/g, " ")
         : p.kind;
+    check(
+      p.collision === undefined ||
+        (p.kind === "mesh" && ["solid", "passable"].includes(p.collision)),
+      "Invalid collision on " + label + '. Use "solid" or "passable".',
+    );
     return {
       ...box,
       label,

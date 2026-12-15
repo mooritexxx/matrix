@@ -20,13 +20,15 @@ function shape(o){
  const tex=m.map
  if(tex&&!tex.isDataTexture)throw Error('Use DataTexture or import a PNG')
  const owner=o.name||o.parent?.name
+ if(o.isMesh&&o.userData.collision!==undefined&&!['solid','passable'].includes(o.userData.collision))
+   throw Error('Invalid collision on '+String(owner||g.type).slice(0,48)+' (#'+parts.indexOf(o)+'). Use "solid" or "passable", or omit collision.')
  return {
  label:((owner?String(owner).slice(0,48)+' / ':'')+g.type).slice(0,84),
  instances:o.isInstancedMesh?Array.from(o.instanceMatrix.array.slice(0,o.count*16)):null,
  instanceColors:o.instanceColor?Array.from(o.instanceColor.array.slice(0,o.count*3)):null,
  texture:tex?{rgba:Array.from(tex.image.data),width:tex.image.width,height:tex.image.height,flip:!!tex.flipY,uv:Array.from(g.attributes.uv.array)}:null,
  dynamic:o.userData.dynamic===true,
- collision:o.isMesh&&['solid','passable'].includes(o.userData.collision)?o.userData.collision:undefined,
+ collision:o.isMesh?o.userData.collision:undefined,
  kind:o.isPoints?'points':o.isLineSegments?'segments':o.isLineLoop?'loop':o.isLine?'line':'mesh',
  positions:Array.from(g.attributes.position.array),indices:g.index?Array.from(g.index.array):null,
  normals:g.attributes.normal?Array.from(g.attributes.normal.array):null,
@@ -60,8 +62,8 @@ export async function sandbox(three, source) {
   const rt = vm.runtime;
   rt.setMemoryLimit(48 * 1024 * 1024);
   rt.setMaxStackSize(512 * 1024);
-  let until = Date.now() + 3500;
-  rt.setInterruptHandler(() => Date.now() > until);
+  let until = performance.now() + 3500;
+  rt.setInterruptHandler(() => performance.now() > until);
   rt.setModuleLoader((name) => {
     if (name === "three") return three;
     if (name === "world")
@@ -81,6 +83,28 @@ export async function sandbox(three, source) {
         reason = vm.getString(r.error).slice(0, 300);
       } finally {
         r.error.dispose();
+      }
+      if (reason.includes("InternalError: interrupted")) {
+        const phase = module
+          ? "module loading and build()"
+          : code === "initial()"
+            ? "initial scene serialization"
+            : code === "advance()"
+              ? "advance()"
+              : "update()";
+        const limit =
+          module || code === "initial()"
+            ? "3500 ms total setup"
+            : code === "advance()"
+              ? "150 ms"
+              : "60 ms";
+        throw Error(
+          "Sandbox timeout during " +
+            phase +
+            " (" +
+            limit +
+            "). Retry on an idle machine. If repeated, reduce work in this phase.",
+        );
       }
       throw Error(reason);
     }
@@ -102,11 +126,11 @@ export async function sandbox(three, source) {
     return {
       initial,
       advance() {
-        until = Date.now() + 150;
+        until = performance.now() + 150;
         return evaluate("advance()");
       },
       tick(t, d, click = null, keys = []) {
-        until = Date.now() + 60;
+        until = performance.now() + 60;
         return evaluate(
           "step(" +
             JSON.stringify(t) +

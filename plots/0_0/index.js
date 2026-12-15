@@ -1,5 +1,7 @@
 // The Sovereign Spire · Matrix, 0,0
 import * as T from "three";
+import { court } from "./court.js";
+export { advance } from "./court.js";
 
 const { sin, cos, PI } = Math;
 const turn = PI * 2,
@@ -23,6 +25,9 @@ const wine = 0x580d23,
   rose = 0xff5362;
 
 let crown, jewel, dial, embers, wave, sparks, fire, rays, age;
+let regalia, interior, leaves, nearby, invited, openAmount, pressed;
+const entryWidth = 5,
+  lintel = 26;
 
 // Batch by finish and moving part. Flat faces, painted bevels and recess
 // shadows keep the relief legible in the shared world's fixed lighting.
@@ -32,6 +37,10 @@ class Surface {
   indices = [];
   vertices = new Map();
   vertex([x, y, z], color) {
+    // Snap coincident seams to the same sub-millimetre grid.
+    x = Math.round(1024 * x) / 1024;
+    y = Math.round(1024 * y) / 1024;
+    z = Math.round(1024 * z) / 1024;
     const key = x + "," + y + "," + z + "," + color;
     let i = this.vertices.get(key);
     if (i === undefined) {
@@ -56,7 +65,13 @@ class Surface {
     for (let i = 2; i < ids.length; i++)
       this.indices.push(ids[0], ids[i - 1], ids[i]);
   }
-  finish(parent, lit = false) {
+  finish(
+    parent,
+    lit = false,
+    label = "Ornament",
+    passable = false,
+    copies = 1,
+  ) {
     const geo = new T.BufferGeometry();
     geo.setAttribute(
       "position",
@@ -71,7 +86,13 @@ class Surface {
           roughness: 0.68,
         })
       : new T.MeshBasicMaterial({ vertexColors: true });
-    const mesh = new T.Mesh(geo, mat);
+    const mesh =
+      copies > 1 ? new T.InstancedMesh(geo, mat, copies) : new T.Mesh(geo, mat);
+    if (copies > 1)
+      for (let i = 0; i < copies; i++)
+        mesh.setMatrixAt(i, new T.Matrix4().makeRotationY((turn * i) / copies));
+    mesh.name = label;
+    if (passable) mesh.userData.collision = "passable";
     parent.add(mesh);
     this.vertices.clear();
     return mesh;
@@ -182,7 +203,8 @@ function foundation() {
   basis();
   // Cut corners leave a narrow reveal for the site's selection border.
   for (const [w, k, y, h, side, top] of [
-    [48, 8, 0, 1.1, ink, slate],
+    [48.52, 8, 0, 0.57, ink, slate],
+    [48, 8, 0.57, 1.1, ink, slate],
     [47.4, 8, 1.1, 1.45, bronze, gold],
     [46.9, 8, 1.45, 1.8, basalt, basalt],
   ]) {
@@ -397,21 +419,45 @@ function sentinel(a) {
   }
 }
 
-function keep() {
+// Build each course around four through passages. A solid drum cap here
+// would seal the hall even after the doors had slid aside.
+function portalCourse(s, b, t, y, h, c, cap) {
+  for (let i = 0; i < 8; i++) {
+    basis(diagonal + i * diagonal);
+    const w = b * Math.tan(PI / 8),
+      v = t * Math.tan(PI / 8),
+      cut = i % 2 ? 0 : entryWidth;
+    for (const k of signs) {
+      s.face(
+        c,
+        p(k * cut, y, b),
+        p(k * w, y, b),
+        p(k * v, h, t),
+        p(k * cut, h, t),
+      );
+      if (cap)
+        s.face(
+          cap,
+          p(k * cut, h, t),
+          p(k * v, h, t),
+          p(k * (v - 0.85), h, t - 2),
+          p(k * cut, h, t - 2),
+        );
+    }
+  }
   basis(diagonal);
-  drum(stone, 8, 22, 22, 11.5, 16, night, slate);
-  drum(enamel, 8, 22.35, 22.35, 16, 16.7, amber, silk);
-  drum(stone, 8, 21.5, 19, 16.7, 23, basalt);
-  drum(stone, 8, 19, 19, 23, 92, night);
-  drum(enamel, 8, 19.2, 20, 92, 94, bronze, gold);
+}
+function keep() {
+  portalCourse(stone, 22, 22, 11.5, 16, night, slate);
+  portalCourse(enamel, 22.35, 22.35, 16, 16.7, amber, silk);
+  portalCourse(stone, 21.5, 19, 16.7, 23, basalt);
+  portalCourse(stone, 19, 19, 23, lintel, night);
+  drum(stone, 8, 19, 19, lintel, 92, night);
+  drum(enamel, 8, 19.2, 20, 92, 94, bronze);
   drum(stone, 8, 20, 22, 94, 98, slate);
-  drum(enamel, 8, 22, 22, 98, 99.2, amber, silk);
-  drum(stone, 8, 22.5, 22.5, 99.2, 101, night, slate);
-  drum(stone, 8, 20, 15, 101, 105, basalt, edge);
-  drum(enamel, 8, 15.2, 15.2, 105, 106, amber, light);
-  drum(stone, 8, 14, 12, 106, 109, night, ink);
-  drum(enamel, 16, 10, 11, 109, 110, copper, gold);
-  drum(glow, 16, 9.6, 9.6, 110, 110.35, scarlet, light);
+  drum(enamel, 8, 22, 22, 98, 99.2, amber);
+  drum(stone, 8, 22.5, 22.5, 99.2, 101, night);
+  // The open crown terrace and lift opening share the same deck in court.js.
 }
 
 // The founder's mark: an M cut into the silhouette of a three-point crown.
@@ -447,7 +493,7 @@ function seal(x, y, z, k) {
   panel(enamel, silk, x, z, 7.7 * k, y - 4 * k, y - 3.4 * k);
 }
 
-function facade(a) {
+function facade(a, root) {
   basis(a);
   for (let i = -2; i <= 2; i++) {
     const x = i * 3.1;
@@ -469,7 +515,16 @@ function facade(a) {
     lozenge(enamel, x, 100.1, 22.54, 0.83, 0.68, 0.25, gilt);
   }
   // Layered lancet portal, doors and fan lights.
-  block(stone, 0, 19.3, 16.2, 6, 11.75, 34, basalt, slate);
+  block(stone, 0, 19.3, 16.2, 6, lintel, 34, basalt, slate);
+  for (const k of signs) {
+    block(stone, k * 6.55, 19.3, 3.1, 6, 11.75, lintel, basalt, slate);
+    for (let i = 0; i < 5; i++) {
+      const z = 16.9 + i * 1.2;
+      panel(enamel, i % 2 ? bronze : amber, k * 5.17, z, 0.31, 11.78, lintel);
+      block(enamel, k * 4.96, z, 0.12, 0.15, 11.75, lintel, bronze);
+      block(enamel, 0, z, 10, 0.15, lintel - 0.17, lintel, gold);
+    }
+  }
   // Return the stone vault into the wall.
   for (const k of signs) {
     enamel.face(
@@ -490,38 +545,87 @@ function facade(a) {
   ]) {
     enamel.face(
       c,
-      p(-w, 11.72, z),
-      p(w, 11.72, z),
+      p(-w, lintel, z),
+      p(w, lintel, z),
       p(w, peak - w * 1.65, z),
       p(0, peak, z),
       p(-w, peak - w * 1.65, z),
     );
   }
   for (const k of signs) {
-    for (let j = 0; j < 4; j++)
+    // The decorated lower leaves retract into the flanking piers.
+    const door = new Surface();
+    block(door, 2.5 * k, 22.18, 5, 0.91, 11.76, lintel, wine);
+    for (const [w, z, c] of [
+      [7.9, 22.32, ink],
+      [7.2, 22.37, gold],
+      [6.7, 22.42, copper],
+      [6.15, 22.5, ink],
+      [5.35, 22.55, silk],
+    ])
+      panel(
+        enamel,
+        c,
+        (k * (w + entryWidth)) / 2,
+        z,
+        w - entryWidth,
+        11.72,
+        lintel,
+      );
+    for (let j = 0; j < 4; j++) {
+      panel(
+        door,
+        j % 2 ? 0x710e24 : 0x600c21,
+        k * (0.68 + 1.21 * j),
+        22.65,
+        1.12,
+        11.82,
+        lintel,
+      );
       panel(
         enamel,
         j % 2 ? 0x710e24 : 0x600c21,
         k * (0.68 + 1.21 * j),
         22.65,
         1.12,
-        12,
+        lintel,
         37 - j * 2,
       );
-    panel(enamel, gold, k * 0.18, 22.69, 0.2, 11.9, 32);
-    for (const y of [14, 25, 29])
-      panel(enamel, amber, k * 2.6, 22.7, 4.7, y, y + 0.32);
-    lozenge(enamel, k * 0.8, 21, 22.73, 0.56, 1.4, 0.4, gilt);
+    }
+    panel(door, gold, k * 0.18, 22.69, 0.2, 11.9, lintel);
+    panel(door, amber, k * 0.18, 21.69, 0.28, 11.9, lintel);
+    panel(enamel, gold, k * 0.18, 22.69, 0.2, lintel, 32);
+    for (const y of [14, 24.6, 29])
+      panel(y < lintel ? door : enamel, amber, k * 2.6, 22.7, 4.7, y, y + 0.32);
+    lozenge(door, k * 0.8, 21, 22.73, 0.56, 1.4, 0.4, gilt);
     // Heavy strap hinges and a pair of engraved door leaves.
-    for (const y of [14, 25, 29]) {
+    for (const y of [14, 24.6, 29]) {
       for (const x of [1, 2, 3, 4])
-        lozenge(enamel, x * k, y + 0.16, 22.72, 0.13, 0.15, 0.09, gilt);
-      lozenge(enamel, 4.52 * k, y + 0.16, 22.72, 0.52, 1.28, 0.21, gilt);
+        lozenge(
+          y < lintel ? door : enamel,
+          x * k,
+          y + 0.16,
+          22.72,
+          0.13,
+          0.15,
+          0.09,
+          gilt,
+        );
+      lozenge(
+        y < lintel ? door : enamel,
+        4.52 * k,
+        y + 0.16,
+        22.72,
+        0.52,
+        1.28,
+        0.21,
+        gilt,
+      );
     }
     for (const y of [15, 26]) {
       const b = y === 15 ? 24.45 : 28.48;
       strip(
-        enamel,
+        y < lintel ? door : enamel,
         bronze,
         22.71,
         0.14,
@@ -533,18 +637,29 @@ function facade(a) {
         [k * 1.34, b],
       );
     }
-    lozenge(enamel, k * 2.6, 19.7, 22.74, 0.95, 3.75, 0.15, [
+    lozenge(door, k * 2.6, 19.7, 22.74, 0.95, 3.75, 0.15, [
       bronze,
       copper,
       bronze,
       gold,
     ]);
-    lozenge(enamel, k * 2.6, 19.7, 22.92, 0.62, 2.7, 0.13, [
+    lozenge(door, k * 2.6, 19.7, 22.92, 0.62, 2.7, 0.13, [
       wine,
       night,
       wine,
       red,
     ]);
+    const leaf = door.finish(root, false, "Sliding gate");
+    for (let i = 0; i < 4; i++) {
+      const part = i ? leaf.clone() : leaf;
+      if (i) root.add(part);
+      part.rotation.y = i * quarter;
+      leaves.push({
+        leaf: part,
+        x: k * cos(a + i * quarter),
+        z: -k * sin(a + i * quarter),
+      });
+    }
     strip(
       enamel,
       gold,
@@ -1084,26 +1199,62 @@ function procession(parent) {
   return s.finish(parent);
 }
 
-export function build() {
+export function build(world = {}) {
+  leaves = [];
+  nearby = invited = pressed = false;
+  openAmount = 0;
   const root = new T.Group();
   stone = new Surface();
   enamel = new Surface();
   glow = new Surface();
   foundation();
   keep();
-  for (let i = 0; i < 4; i++) {
-    const a = i * quarter;
-    approach(a + diagonal);
-    sentinel(a);
-    buttress(a);
-    facade(a + diagonal);
-  }
-  for (let i = 0; i < 8; i++) pier(i * diagonal + PI / 8);
   wings();
+  stone.finish(root, true, "Citadel stonework");
+  enamel.finish(root, false, "Gilded masonry and wings");
+
+  // The four compass faces share their immutable geometry. Each gate leaf
+  // remains independent because per-instance motion is not streamed.
+  stone = new Surface();
+  enamel = new Surface();
+  approach(diagonal);
+  sentinel(0);
+  buttress(0);
+  facade(diagonal, root);
+  pier(PI / 8);
+  pier((3 * PI) / 8);
+  stone.finish(root, true, "Approaches and turrets", false, 4);
+  enamel.finish(root, false, "Heraldry and inlay", false, 4);
+  fire = glow.finish(root, false, "Lanterns", true, 4);
   basis();
-  stone.finish(root, true);
-  enamel.finish(root);
-  fire = glow.finish(root);
+  interior = court(root, world, {
+    Surface,
+    basis,
+    p,
+    polar,
+    drum,
+    block,
+    panel,
+    strip,
+    lozenge,
+    ink,
+    night,
+    basalt,
+    slate,
+    edge,
+    copper,
+    bronze,
+    amber,
+    gold,
+    silk,
+    light,
+    wine,
+    red,
+    scarlet,
+    rose,
+    gilt,
+    ruby,
+  });
   jewel = heart(root);
   crown = coronet(root);
   dial = halo(root, 16, 32);
@@ -1111,6 +1262,22 @@ export function build() {
   wave = halo(root, 24, 48);
   sparks = procession(root);
   rays = sunWheel(root);
+  for (const [mesh, name] of [
+    [jewel, "Sovereign Heart"],
+    [crown, "Crown"],
+    [dial, "Orbital dial"],
+    [embers, "Sparks"],
+    [wave, "Coronation wave"],
+    [sparks, "Procession"],
+    [rays, "Solar halo"],
+  ]) {
+    mesh.name = name;
+    mesh.userData.collision = "passable";
+  }
+  // Echo the outdoor coronation at eye level inside the throne hall.
+  regalia = crown.clone();
+  regalia.name = "Coronation above the throne";
+  root.add(regalia);
   stone = enamel = glow = null;
   age = duration;
   update(0, 0);
@@ -1118,7 +1285,27 @@ export function build() {
 }
 
 const duration = 7;
-export function onClick() {
+// In older viewers a click on the arch or the red approach opens all gates.
+export function onVisit(near) {
+  nearby = near;
+  invited = false;
+}
+export function onKeys(keys) {
+  if (keys.includes(" ") && !pressed) invited = true;
+  pressed = keys.includes(" ");
+}
+export function onClick(x, y, z) {
+  const u = (x - z) * Math.SQRT1_2,
+    v = (x + z) * Math.SQRT1_2;
+  if (interior.activate(u, y, v)) return;
+  if (
+    y < 44 &&
+    Math.max(Math.abs(u), Math.abs(v)) > 15 &&
+    Math.min(Math.abs(u), Math.abs(v)) < 7
+  ) {
+    invited = true;
+    return;
+  }
   if (age >= duration) age = 0;
 }
 
@@ -1128,6 +1315,12 @@ function ease(u) {
 }
 
 export function update(t, dt) {
+  const direction = invited || nearby ? 1 : -1;
+  openAmount = Math.max(0, Math.min(1, openAmount + (direction * dt) / 1.1));
+  for (const { leaf, x, z } of leaves) {
+    const distance = 5.08 * ease(openAmount);
+    leaf.position.set(distance * x, 0, distance * z);
+  }
   age = Math.min(duration, age + dt);
   const lift = ease(age / 2.25);
   const power = ease((age - 1.25) / 1.8) * ease((duration - age) / 1.95);
@@ -1161,4 +1354,9 @@ export function update(t, dt) {
   rays.position.y = jewel.position.y;
   rays.rotation.set(0, diagonal, t * 0.14, "YXZ");
   rays.scale.setScalar(power);
+  regalia.position.set(-1.47, 15.1 + 1.39 * power, -1.47);
+  regalia.scale.setScalar(0.043 * power);
+  regalia.rotation.y = crown.rotation.y + age * 0.53;
+  regalia.visible = power > 0;
+  interior.update(t, dt, power);
 }

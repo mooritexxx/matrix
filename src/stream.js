@@ -54,7 +54,7 @@ function renderPart(p) {
   obj.matrixAutoUpdate = false;
   return obj;
 }
-function apply(group, frame, positions) {
+export function apply(group, frame, positions) {
   group.children.forEach((o, i) => {
     const m = frame[i];
     if (positions?.[i] && o.userData.dynamic) {

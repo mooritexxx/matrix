@@ -44,6 +44,8 @@ function collect(mesh, region) {
       tri.getNormal(normal);
       if (!normal.lengthSq()) continue;
       faces.push({
+        mesh,
+        instance: i,
         vertices: [a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z],
         left: box.min.x,
         right: box.max.x,
@@ -131,10 +133,16 @@ export function entrance(center, creation) {
 
 export function collides(mesh) {
   if (!mesh.isMesh || !mesh.visible) return false;
-  if (mesh.userData.collision === "passable") return false;
-  if (mesh.userData.collision === "solid") return true;
+  return solidSurface(
+    mesh.userData.collision,
+    mesh.material.wireframe,
+    mesh.material.opacity,
+  );
+}
+export function solidSurface(collision, wire, opacity) {
   return (
-    !mesh.material.wireframe && mesh.material.opacity >= physics.solidOpacity
+    collision === "solid" ||
+    (collision !== "passable" && !wire && opacity >= physics.solidOpacity)
   );
 }
 
@@ -171,7 +179,7 @@ function insideSolid(groups, p) {
         normal.copy(above.face.normal).applyMatrix3(normals).y > 0 &&
         normal.copy(below.face.normal).applyMatrix3(normals).y < 0
       )
-        return true;
+        return { mesh, instance: above.instanceId };
     }
   return false;
 }
@@ -286,7 +294,13 @@ export class Walker {
             p.y = this.sample(p.x, p.z, height - 2 * skin);
             if (this.obstacle(p.y)) p.y = this.sample(p.x, p.z, p.y + step);
           }
-          if (!this.obstacle(p.y) && !insideSolid(groups, p)) {
+          const blocker = this.obstacle(p.y) || insideSolid(groups, p);
+          if (!r && blocker)
+            this.spawnBlocker = {
+              meshId: blocker.mesh.id,
+              instance: blocker.instance,
+            };
+          if (!blocker) {
             clear = true;
             break search;
           }
