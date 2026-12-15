@@ -1,4 +1,5 @@
 import * as T from "three";
+import { liftMotion } from "./lift.js";
 import { size } from "./config.js";
 import { shapes, validateFrame, validateGame } from "./validate.js";
 
@@ -163,6 +164,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
   function stop(p, failed = false) {
     p.worker?.terminate();
     p.worker = null;
+    p.lift = null;
     p.busy = false;
     p.click = null;
     if (failed) p.session?.end();
@@ -178,6 +180,7 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       type: "module",
     });
     p.worker = worker;
+    p.lift = liftMotion(p.group);
     p.busy = true;
     p.timer = setTimeout(() => stop(p, true), 12000);
     worker.onerror = () => {
@@ -189,11 +192,13 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       try {
         const game =
           p.session && !Array.isArray(data) ? validateGame(data.game) : null;
-        apply(
-          p.group,
-          validateFrame(data.frame ?? data, p.boxes, data.positions),
+        const frame = validateFrame(
+          data.frame ?? data,
+          p.boxes,
           data.positions,
         );
+        p.lift?.receive(frame, p.last);
+        apply(p.group, frame, data.positions);
         if (game) p.session.show(game);
         p.busy = false;
       } catch {
@@ -237,6 +242,9 @@ export function stream(scene, tiles, manifest, notify, note = () => {}) {
       markerMat.dispose();
     },
     objects: () => builds.map((p) => p.group).filter(Boolean),
+    sampleLifts(now) {
+      for (const p of builds) p.lift?.sample(now);
+    },
     walkingSurfaces(point) {
       const groups = [];
       for (const p of builds) {

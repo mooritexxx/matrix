@@ -231,6 +231,7 @@ export class Walker {
   // reached from a ramp, steps or a jump.
   sample(x, z, reach, footprint = halfWidth) {
     let floor = 0;
+    this.floorMesh = null;
     this.contacts.length = 0;
     for (const faces of this.patches)
       for (const f of faces) {
@@ -238,8 +239,10 @@ export class Walker {
           continue;
         // The bevel of a short step can meet the foot before its top.
         const lip = f.top - f.bottom <= step && f.top <= reach + skin;
-        if ((f.walkable || lip) && f.high <= reach + skin)
-          floor = Math.max(floor, f.high);
+        if ((f.walkable || lip) && f.high <= reach + skin && f.high > floor) {
+          floor = f.high;
+          this.floorMesh = f.mesh;
+        }
         this.contacts.push(f);
       }
     return floor;
@@ -318,6 +321,7 @@ export class Walker {
     }
     // Bound each sweep to less than half the footprint so even sprinting
     // at low frame rates cannot skip a thin riser or wall.
+    const startY = p.y;
     const duration = Math.min(0.075, Math.max(0, dt));
     const count = Math.max(1, Math.ceil(duration * 120));
     const h = duration / count;
@@ -348,7 +352,21 @@ export class Walker {
       } else p.y = y;
       this.eye.x = p.x;
       this.eye.z = p.z;
-      // Smooth the camera on stairs without delaying physical contact.
+      // Carry the eye with the same moving floor once per rendered frame.
+      // Only relative motion (stairs, a jump or a landing) needs easing.
+      if (
+        i === 0 &&
+        this.grounded &&
+        this.support &&
+        this.support === this.floorMesh
+      ) {
+        const travel = this.support.matrixWorld.elements[13] - this.supportY;
+        if (
+          Math.abs(travel) <= step + skin &&
+          Math.abs(p.y - startY - travel) < skin
+        )
+          this.eye.y += travel;
+      }
       const target = p.y + eye;
       const smooth = target + (this.eye.y - target) * Math.exp(-h * 16);
       this.eye.y = Math.min(
@@ -356,6 +374,8 @@ export class Walker {
         Math.max(target - 0.5, Math.min(target + 0.5, smooth)),
       );
     }
+    this.support = this.grounded ? this.floorMesh : null;
+    if (this.support) this.supportY = this.support.matrixWorld.elements[13];
     return this.eye;
   }
 }

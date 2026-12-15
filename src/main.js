@@ -789,6 +789,8 @@ async function main() {
     const delta = Math.min((now - last) * 0.001, 0.075);
     last = now;
     controls.maxDistance = overview ? 3400 : 1550;
+    // Use one cabin pose for collision, camera tracking and rendering.
+    plots.sampleLifts(now);
     if (fixed) {
       plots.update(
         now,
