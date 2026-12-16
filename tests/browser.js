@@ -88,6 +88,10 @@ try {
     .locator(".announcement")
     .filter({ hasText: "Quest guide and world updates" })
     .waitFor();
+  await p
+    .locator(".announcement")
+    .filter({ hasText: "Race for Gold" })
+    .waitFor();
   const scouts = p
     .locator(".announcement")
     .filter({ hasText: "Scouts take flight" });

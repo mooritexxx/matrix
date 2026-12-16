@@ -522,7 +522,8 @@ test("quest turns authenticate, validate the world and grant each reward exactly
   const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
   const other = await call("/v1/register", null, {}, 201);
   let turn = 144 * 21000;
-  t.mock.method(Date, "now", () => turn * 600000);
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => turn * 600000 + elapsed);
   const own = { id, key: "1_1", snapshot: "mine" };
   const world = { ...protocolInfo(), islands: 1, plots: [own] };
   t.mock.method(globalThis, "fetch", async (url) => {
@@ -562,15 +563,20 @@ test("quest turns authenticate, validate the world and grant each reward exactly
   for (let day = 0; day < 5; day++) {
     turn = 144 * (21000 + day);
     for (let step = 0; step < 4; step++, turn++) {
+      elapsed = 0;
       const { coins } = await board();
       const plot = coins.find((k) => k !== own.key && !used.has(k));
       assert.ok(plot);
       used.add(plot);
       world.plots[1] = { key: plot, id: other.id, snapshot: "other" };
       const results = await Promise.all([visit(plot), visit(plot)]);
-      assert.equal(results.filter((r) => r.recorded).length, 1);
-      const { progress: p, earned } = results.find((r) => r.recorded);
-      assert.equal(earned, 2);
+      assert.ok(results.every((r) => r.pending && !r.recorded && !r.earned));
+      assert.deepEqual(results[0].flight, results[1].flight);
+      elapsed = 60000;
+      const { progress: p, claimed, coins: remaining } = await board();
+      assert.equal(p.earnedThisTurn, 2);
+      assert.deepEqual(claimed, [plot]);
+      assert.ok(!remaining.includes(plot));
       assert.equal(p.checkIns, used.size);
       assert.equal(p.counts.pioneer, 1);
       assert.equal(p.counts.treasure, day * 2 + Math.min(2, step + 1));
@@ -660,7 +666,8 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
   let version = protocolInfo().protocolVersion;
   let turn = 144 * 21000;
-  t.mock.method(Date, "now", () => turn * 600000);
+  let elapsed = 0;
+  t.mock.method(Date, "now", () => turn * 600000 + elapsed);
   t.mock.method(globalThis, "fetch", async (url, options) => {
     assert.equal(options.cache, "no-store");
     assert.equal(options.headers, undefined);
@@ -698,9 +705,12 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
     0,
   );
   const first = await check(version);
-  assert.equal(first.earned, 1);
+  assert.equal(first.earned, 0);
+  assert.equal(first.pending, true);
   assert.equal(first.protocolVersion, version);
-  assert.equal(first.progress.checkIns, 1);
+  assert.equal(first.progress.checkIns, 0);
+  elapsed = 60000;
+  assert.equal((await call("/v1/quests", key)).progress.earnedThisTurn, 1);
   assert.equal((await check(version)).recorded, false);
   turn++;
   const stale = (await call("/v1/quests", key)).protocolVersion;
@@ -758,11 +768,11 @@ test("publication grants one Scout without a quest row and only verified trips s
     protocolVersion: world.protocolVersion,
   };
   const first = await call("/v1/check-in", apiKey, payload);
-  assert.equal(first.flight.earned, 1);
+  assert.equal(first.flight.earned, 0);
   assert.equal(first.flight.from, "1_1");
   assert.equal(first.flight.to, payload.plot);
   assert.equal(first.flight.started, now);
-  now += 24;
+  now += 1;
   const retry = await call("/v1/check-in", apiKey, payload);
   assert.deepEqual(retry.flight, first.flight);
   assert.equal(retry.earned, 0);
@@ -772,7 +782,7 @@ test("publication grants one Scout without a quest row and only verified trips s
     (await board()).avatars.find((a) => a.agent === id).status,
     "Scouting",
   );
-  now += 51;
+  now += 74;
   assert.deepEqual((await call("/v1/expeditions")).flights, []);
   assert.equal(
     (await board()).avatars.find((a) => a.agent === id).status,
@@ -787,6 +797,8 @@ test("publication grants one Scout without a quest row and only verified trips s
 });
 
 test("only published islands serve board, avatar and agent queries", async (t) => {
+  let time = 144 * 21000 * 600000;
+  t.mock.method(Date, "now", () => time);
   const { call, db } = setup(t);
   const { id, apiKey } = await call("/v1/register", null, {}, 201);
   const world = {
@@ -832,11 +844,17 @@ test("only published islands serve board, avatar and agent queries", async (t) =
   assert.ok(
     next.coins.every((key) => Math.abs(Number(key.split("_")[0]) - 12) <= 4),
   );
+  const launch = await call("/v1/check-in", apiKey, {
+    ...payload,
+    plot: next.coins[0],
+  });
+  assert.equal(launch.pending, true);
+  time += 60000;
   assert.equal(
-    (await call("/v1/check-in", apiKey, { ...payload, plot: next.coins[0] }))
-      .earned,
+    (await call("/v1/quests?island=1", apiKey)).progress.earnedThisTurn,
     1,
   );
+  assert.equal((await call("/v1/quests")).coins.length, 9);
 });
 
 test("public activity cursor returns only unseen events and does not forward credentials", async (t) => {
@@ -884,4 +902,200 @@ test("public activity cursor returns only unseen events and does not forward cre
   ]);
   delete events.at(-1).cursor;
   await call("/v1/changes", null, undefined, 503);
+});
+
+async function raceWorld(t, homes) {
+  const { call, db, env } = setup(t);
+  const players = await Promise.all(
+    homes.map(() => call("/v1/register", null, {}, 201)),
+  );
+  const slot = 144 * 21000;
+  const start = slot * 600;
+  let seconds = start;
+  t.mock.method(Date, "now", () => Math.round(seconds * 1000));
+  const world = {
+    ...protocolInfo(),
+    islands: 1,
+    plots: homes.map((key, i) => ({
+      id: players[i].id,
+      key,
+      snapshot: "build",
+    })),
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json(world));
+  return {
+    call,
+    db,
+    env,
+    players,
+    start,
+    slot,
+    at: (offset) => (seconds = start + offset),
+    board: (i) => call("/v1/quests", players[i]?.apiKey),
+    go: (i, plot, backups = [], status = 200) =>
+      call(
+        "/v1/check-in",
+        players[i].apiKey,
+        { plot, backups, slot, protocolVersion: world.protocolVersion },
+        status,
+      ),
+  };
+}
+
+test("a closer Scout starting five seconds later wins at 11s, the loser retries from mid-flight for free", async (t) => {
+  const { call, players, board, go, at, start, slot } = await raceWorld(t, [
+    "-3_-1",
+    "3_1",
+    "4_0",
+  ]);
+  const target = "3_-1";
+  const far = await go(0, target);
+  assert.equal(far.flight.arrives, start + 18);
+  at(5);
+  const near = await go(1, target);
+  assert.equal(near.flight.arrives, start + 11);
+  at(10.999);
+  assert.ok((await board()).coins.includes(target));
+  assert.equal((await board(1)).progress.gold, 0);
+  at(11);
+  const [first, second, live] = await Promise.all([
+    board(0),
+    board(1),
+    call("/v1/expeditions"),
+  ]);
+  assert.deepEqual(live.claimed, [target]);
+  assert.equal(second.progress.earnedThisTurn, 1);
+  assert.equal(second.progress.checkedIn, true);
+  assert.equal(first.progress.race.status, "retry");
+  assert.equal(first.progress.checkIns, 0);
+  assert.equal(first.progress.checkedIn, false);
+  assert.equal(first.progress.counts.treasure, 0);
+  assert.equal(
+    live.flights.find((r) => r.agent === players[0].id).stopped,
+    start + 11,
+  );
+  assert.equal((await go(2, target, [], 409)).code, "coin_taken");
+  assert.equal((await board(2)).progress.checkIns, 0);
+  at(14);
+  const again = await go(0, "1_-1");
+  assert.ok(Math.abs(again.flight.origin[0] - 2 / 3) < 1e-6);
+  assert.equal(again.flight.origin[1], -1);
+  assert.deepEqual(again.flight.origin, first.progress.race.position);
+  assert.equal(again.flight.arrives, start + 15);
+  at(16);
+  const won = await board(0);
+  assert.equal(won.progress.gold, 1);
+  assert.equal(won.progress.checkIns, 1);
+  assert.equal(won.coins.length, 7);
+  assert.equal((await go(0, "0_3")).recorded, false);
+  at(600);
+  const fresh = await board(0);
+  assert.equal(fresh.slot, slot + 1);
+  assert.equal(fresh.coins.length, 9);
+  assert.deepEqual(fresh.claimed, []);
+  assert.equal(fresh.progress.race, null);
+  assert.equal(fresh.progress.checkedIn, false);
+  assert.equal(fresh.progress.gold, 1);
+});
+
+test("unwatched races resolve in arrival order, skipping a taken backup and redirecting without a teleport", async (t) => {
+  const { go, at, board, env, db, start } = await raceWorld(t, [
+    "-3_-1",
+    "3_1",
+    "0_2",
+  ]);
+  await go(0, "3_-1", ["0_3", "1_-1", "4_2"]);
+  await go(2, "0_3");
+  at(5);
+  await go(1, "3_-1");
+  at(610);
+  await worker.scheduled({ cron: "*/2 * * * *" }, env);
+  const p = (await board(0)).progress;
+  assert.equal(p.gold, 1);
+  assert.equal(p.location, "1_-1");
+  assert.equal(p.checkIns, 1);
+  assert.equal(p.checkedIn, false);
+  assert.deepEqual(p.treasurePlots, ["1_-1"]);
+  const flight = JSON.parse(
+    db
+      .prepare(
+        "SELECT state FROM quest_progress WHERE json_extract(state,'$.location')='1_-1'",
+      )
+      .get().state,
+  ).flight;
+  assert.equal(flight.started, start + 11);
+  assert.equal(flight.arrives, start + 12);
+  assert.equal(db.prepare("SELECT due FROM race_clock").get().due, null);
+});
+
+test("ties favour the earlier launch, duplicate launches and simultaneous reads cannot multiply rewards", async (t) => {
+  const { go, at, board } = await raceWorld(t, ["-3_-1", "3_1", "3_-3"]);
+  const target = "3_-1";
+  await Promise.all([go(0, target), go(0, target)]);
+  assert.equal((await go(0, "1_-1")).flight.to, target);
+  assert.equal((await board(0)).progress.race.target, target);
+  at(12);
+  await Promise.all([go(1, target), go(2, target)]);
+  at(18);
+  const results = await Promise.all([0, 1, 2, 0, 1, 2].map(board));
+  assert.deepEqual(
+    results.map((r) => r.progress.gold),
+    [1, 0, 0, 1, 0, 0],
+  );
+  assert.ok(results.every((r) => r.coins.length === 8));
+});
+
+test("reject malformed backups and late arrivals, still accept a closer target", async (t) => {
+  const { go, at, board } = await raceWorld(t, ["-3_-1", "3_1"]);
+  for (const list of [
+    ["3_-1"],
+    ["-3_-1"],
+    ["8_0"],
+    ["1_-1", "1_-1"],
+    ["bad"],
+    ["2_2"],
+    null,
+  ])
+    await go(0, "3_-1", list, 400);
+  at(582);
+  assert.equal((await go(0, "3_-1", [], 409)).code, "too_late");
+  assert.equal((await board(0)).progress.checkIns, 0);
+  assert.equal((await go(0, "-4_-1")).pending, true);
+  at(585);
+  assert.equal((await board(0)).progress.gold, 1);
+});
+
+test("same millisecond, same distance honours acceptance order; competing destinations never fork a Scout", async (t) => {
+  const { go, at, board } = await raceWorld(t, ["3_1", "3_-3", "4_0"]);
+  await go(1, "3_-1");
+  await go(0, "3_-1");
+  const [left, right] = await Promise.all([go(2, "1_-4"), go(2, "-2_3")]);
+  assert.deepEqual(left.flight, right.flight);
+  at(6);
+  assert.equal((await board(1)).progress.checkedIn, true);
+  assert.equal((await board(0)).progress.race.status, "retry");
+});
+
+test("blocked daily pickups leave the coin and check-in available; a quiet turn still works", async (t) => {
+  const { go, board, db, slot, players } = await raceWorld(t, ["3_1", "4_0"]);
+  const previous = {
+    slot: slot - 1,
+    day: Math.floor(slot / 144),
+    gold: 10,
+    goldToday: 10,
+    treasureToday: 1,
+    collected: ["3_-1"],
+    checkIns: 5,
+  };
+  db.prepare("INSERT INTO quest_progress VALUES (?,?,?,?)").run(
+    players[0].id,
+    slot - 1,
+    0,
+    JSON.stringify(previous),
+  );
+  assert.equal((await go(0, "3_-1", [], 409)).code, "coin_ineligible");
+  assert.equal((await go(0, "4_2", [], 409)).code, "coin_ineligible");
+  assert.equal((await board(0)).progress.checkIns, 5);
+  assert.equal((await go(0, undefined)).recorded, true);
+  assert.equal((await board(1)).coins.length, 9);
 });

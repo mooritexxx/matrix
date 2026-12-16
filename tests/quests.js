@@ -1,6 +1,7 @@
 // Verify the board, avatar display, and navigation without writing to the live API.
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
+import { launch } from "../src/scouts.js";
 import { coords, island } from "../src/config.js";
 import { api } from "../api/contract.js";
 import { drops, slotFor, quests, progress } from "../src/quests.js";
@@ -20,6 +21,11 @@ try {
   const map = await (await fetch(url + "/world/map.json")).json();
   const founder = map.plots.find((p) => p.key === "0_0");
   const slot = slotFor(Date.now() / 1000);
+  const start = slot * 600 + 60;
+  await page.addInitScript((start) => {
+    const base = performance.now();
+    Date.now = () => (start + 1) * 1000 + performance.now() - base;
+  }, start);
   const state = {
     checkIns: 12,
     gold: 17,
@@ -28,29 +34,25 @@ try {
     slot,
   };
   const owner = String(founder.id);
-  const start = Math.floor(Date.now() / 1000) - 20;
-  const target = drops(slot, 0).find((k) => k !== "0_0");
+  const target = drops(slot, 0)[0];
   const arrival = {
     agent: owner,
-    from: "0_0",
-    to: target,
-    started: start,
-    gold: true,
-    earned: 1,
-    built: false,
+    ...launch("0_0", [0, 0], { key: target, built: false }, start),
   };
+  let claimed = [];
   await page.route(api + "/v1/**", (route) => {
     const req = route.request(),
       params = new URL(req.url()).searchParams;
     assert.equal(req.method(), "GET");
     assert.ok(!req.headers().authorization);
     if (req.url().endsWith("/expeditions"))
-      return route.fulfill({ json: { flights: [arrival] } });
+      return route.fulfill({ json: { flights: [arrival], slot, claimed } });
     return route.fulfill({
       json: {
         quests,
         slot,
-        coins: drops(slot, 0),
+        coins: drops(slot, 0).filter((k) => !claimed.includes(k)),
+        claimed,
         progress: progress(
           params.get("agent") === owner ? state : null,
           slot,
@@ -104,14 +106,17 @@ try {
         .map((p) => String(p.id)),
     ).size,
   );
-  await page.evaluate(
-    ({ start }) => {
-      Date.now = () => (start + 41) * 1000;
-    },
-    { start },
-  );
+  arrival.earned = 1;
+  claimed = [target];
+  await page.evaluate((arrives) => {
+    Date.now = () => (arrives + 1) * 1000;
+  }, arrival.arrives);
   await page.waitForSelector('[data-status="Collecting"]');
   assert.match(await scout.innerText(), /\+1 Gold/);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#grid .coin").length === 8,
+  );
+  assert.equal(await page.locator("#remaining").innerText(), "8 of 9 left");
   await page.evaluate(
     ({ start }) => {
       Date.now = () => (start + 80) * 1000;
@@ -201,13 +206,27 @@ try {
   }
   await page.setViewportSize({ width: 1024, height: 720 });
   await page.click("#map");
-  assert.equal(await page.locator("#atlas button.gold-drop").count(), 9);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#atlas button.gold-drop").length === 8,
+  );
+  claimed.push(drops(slot, 0)[1]);
+  await page.waitForFunction(
+    () => document.querySelectorAll("#atlas button.gold-drop").length === 7,
+  );
+  claimed.pop();
+  await page.waitForTimeout(2300);
+  assert.equal(await page.locator("#atlas button.gold-drop").count(), 7);
   await scout.waitFor();
   assert.ok(
     (await scout.locator(".scout-head").boundingBox()).width >= 14,
     "Scout face renders on atlas",
   );
-  await scout.click();
+  // A patrolling marker moves continuously, so click its current screen position.
+  const marker = await scout.boundingBox();
+  await page.mouse.click(
+    marker.x + marker.width / 2,
+    marker.y + marker.height / 2,
+  );
   await page.waitForSelector(".scout-status");
   await page.waitForFunction(() =>
     document.querySelector(".quest-profile")?.textContent.includes("17 Gold"),

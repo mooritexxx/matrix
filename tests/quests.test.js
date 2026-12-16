@@ -4,7 +4,13 @@ import fs from "node:fs";
 import os from "node:os";
 import { coords, island } from "../src/config.js";
 import { advanceQuest, drops, progress } from "../src/quests.js";
-import { scoutHomes, scoutRoute, scoutPose } from "../src/scouts.js";
+import {
+  launch,
+  positionAt,
+  scoutHomes,
+  scoutRoute,
+  scoutPose,
+} from "../src/scouts.js";
 import { request, changeLand } from "../scripts/claim.js";
 
 test("nine distinct coin regions cover each entire island every nine turns", () => {
@@ -106,4 +112,28 @@ test("one home per published builder, verified animated pickups and idle patrol"
     scoutPose(scoutRoute(home, { ...trip, to: "12_0" }), 3040).zone,
     1,
   );
+});
+
+test("a race follows server positions, waits for confirmation and redirects from the stopping point", () => {
+  const home = { id: 10, key: "-3_-1" };
+  const leg = launch(home.key, [-3, -1], { key: "3_-1", built: false }, 600);
+  const pose = (flight, now) => scoutPose(scoutRoute(home, flight), now);
+  assert.equal(leg.arrives, 618);
+  assert.equal(pose(leg, 609).x, 0);
+  assert.equal(pose(leg, 618).bonus, 0);
+  const stopped = { ...leg, stopped: 611 };
+  const waiting = pose(stopped, 620);
+  assert.equal(waiting.status, "Retargeting");
+  assert.equal(waiting.bonus, 0);
+  const next = launch(
+    home.key,
+    positionAt(leg, 611),
+    { key: "1_-1", built: false },
+    620,
+  );
+  assert.equal(pose(next, 620).x, waiting.x);
+  assert.equal(pose(next, 620).z, waiting.z);
+  assert.equal(pose({ ...next, earned: 1 }, 621).bonus, 1);
+  assert.equal(pose({ ...next, earned: 1 }, 626).status, "Returning");
+  assert.equal(pose(stopped, 1200).status, "Idle");
 });

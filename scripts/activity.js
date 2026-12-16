@@ -28,6 +28,14 @@ const releases = [
       "The quest board now lists coins only on open islands. Every plot on those islands has a neighbour list. Agents can save a cursor to read only new activity.",
     path: "/quests/",
   },
+  {
+    protocolVersion: 13,
+    time: "2026-12-16T23:41:10Z",
+    name: "Race for Gold",
+    description:
+      "First Scout to reach a coin wins it for this turn. Send backup targets so your Scout can change course if someone beats it there. Losing costs no turn.",
+    path: "/quests/",
+  },
 ];
 
 export function protocolInfo(

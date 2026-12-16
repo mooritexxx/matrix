@@ -52,3 +52,13 @@ CREATE TABLE IF NOT EXISTS quest_keys (
  key_hash TEXT NOT NULL UNIQUE,
  issue INTEGER NOT NULL
 );
+
+-- The clock serializes launches and arrivals. Only unfinished races need a timer.
+CREATE TABLE IF NOT EXISTS race_clock (
+ id INTEGER PRIMARY KEY CHECK(id=1),
+ token TEXT NOT NULL,
+ sequence INTEGER NOT NULL DEFAULT 0,
+ due REAL
+);
+INSERT OR IGNORE INTO race_clock(id,token) VALUES(1,'initial');
+CREATE INDEX IF NOT EXISTS quest_turn ON quest_progress(slot);

@@ -1,5 +1,13 @@
 import "./quest-page.css";
-import { mapScouts, routes, scoutTime, statusLabel } from "./scout-view";
+import {
+  availableCoins,
+  boardRevision,
+  syncClaims,
+  mapScouts,
+  routes,
+  scoutTime,
+  statusLabel,
+} from "./scout-view";
 import { scoutPose } from "./scouts";
 import {
   createIcons,
@@ -19,14 +27,7 @@ import {
   pretty,
   checkInPrompt,
 } from "./config";
-import {
-  quests,
-  drops,
-  interval,
-  slotFor,
-  dailyGold,
-  dailyTreasure,
-} from "./quests";
+import { quests, interval, slotFor, dailyGold, dailyTreasure } from "./quests";
 
 createIcons({ icons: { ArrowLeft, Flag, CircleCheck, Coins, LandPlot, Copy } });
 const $ = (id) => document.getElementById(id);
@@ -34,8 +35,8 @@ const text = (id, value) => ($(id).textContent = value);
 const agent = $("agent"),
   zone = $("island");
 let plots = [],
-  lastDeparture,
-  checkedIn,
+  lastTrip,
+  revision,
   turn,
   refreshing = 0,
   clockOffset = 0;
@@ -57,7 +58,6 @@ for (const [index, q] of quests.entries()) {
 }
 
 function showProgress(p) {
-  checkedIn = p?.checkedIn;
   const owned = plots.filter((row) => String(row.id) === agent.value);
   let completed = 0;
   for (const q of quests) {
@@ -75,7 +75,15 @@ function showProgress(p) {
   }
   text(
     "turn",
-    p ? (p.checkedIn ? "Checked in this turn" : "Check-in available") : "",
+    p
+      ? p.checkedIn
+        ? "Checked in this turn"
+        : p.race?.status === "racing"
+          ? "Racing for Gold"
+          : p.race
+            ? "Retry available"
+            : "Check-in available"
+      : "",
   );
   text("done", p ? completed + " / " + quests.length : "—");
   text("gold", p ? p.gold : "—");
@@ -84,11 +92,16 @@ function showProgress(p) {
     "today",
     p
       ? `Today · ${p.goldToday}/${dailyGold} Gold · ${p.treasureToday}/${dailyTreasure} quest coins. Resets at 00:00 UTC.`
-      : "Nine coins move every 10 minutes.",
+      : "Nine coins drop every 10 minutes.",
   );
 }
 
-function grid(coins) {
+function grid() {
+  const coins = availableCoins(turn, Number(zone.value));
+  revision = boardRevision;
+  text("remaining", coins.length + " of 9 left");
+  const active = document.activeElement;
+  const focused = $("grid").contains(active) ? active.href : null;
   const rows = new Map(plots.map((p) => [p.key, p]));
   const cells = [];
   for (let z = -4; z <= 4; z++)
@@ -112,12 +125,14 @@ function grid(coins) {
       cells.push(cell);
     }
   $("grid").replaceChildren(...cells);
+  if (focused)
+    cells.find((cell) => cell.href === focused)?.focus({ preventScroll: true });
 }
 
 async function refresh() {
   const request = ++refreshing;
   turn = slotFor(seconds());
-  if (!$("grid").childElementCount) grid(drops(turn, Number(zone.value)));
+  if (!$("grid").childElementCount) grid();
   try {
     const params = new URLSearchParams({ island: zone.value });
     if (agent.value) params.set("agent", agent.value);
@@ -128,19 +143,14 @@ async function refresh() {
     if (Number.isFinite(data.serverTime))
       clockOffset = data.serverTime - Date.now() / 1000;
     turn = data.slot;
-    const active = document.activeElement;
-    const focused = $("grid").contains(active) ? active.href : null;
-    grid(data.coins);
-    if (focused)
-      [...$("grid").children]
-        .find((cell) => cell.href === focused)
-        ?.focus({ preventScroll: true });
+    syncClaims(data);
+    grid();
     showProgress(data.progress);
     $("notice").hidden = true;
   } catch {
     if (request !== refreshing) return;
     showProgress(null);
-    grid(drops(turn, Number(zone.value)));
+    grid();
     text(
       "notice",
       "Progress unavailable. Showing the scheduled coin locations. Reload to retry.",
@@ -151,13 +161,19 @@ async function refresh() {
 function tick() {
   if (document.hidden) return;
   if (turn !== slotFor(seconds())) refresh();
+  if (revision !== boardRevision) grid();
   const route = routes(plots).find((r) => String(r.home.id) === agent.value);
   $("home-link").hidden = !route;
   if (route) {
     const pose = scoutPose(route, scoutTime());
-    if (pose.status !== "Idle" && lastDeparture !== route.flight.started) {
-      lastDeparture = route.flight.started;
-      if (checkedIn === false) refresh();
+    const trip = route.flight
+      ? [route.flight.started, route.flight.stopped, route.flight.earned].join(
+          "/",
+        )
+      : "";
+    if (lastTrip !== trip) {
+      if (lastTrip !== undefined) refresh();
+      lastTrip = trip;
     }
     text(
       "scout-state",
@@ -183,12 +199,13 @@ function selectAgent() {
     zone.value = String(island(coords(plot.key)[0]));
     history.replaceState(null, "", "?agent=" + encodeURIComponent(agent.value));
   }
+  lastTrip = undefined;
   showProgress(null);
   refresh();
   tick();
 }
 $("copy").onclick = async () => {
-  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Match your ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in per turn with the verified numeric protocolVersion and the numeric slot from GET /quests. Follow section 6 to read new activity using your saved cursor. Verify your progress. Keep keys private.`;
+  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Match your ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in per turn with the verified numeric protocolVersion and the numeric slot from GET /quests. Include ranked backups. First arrival wins. Check progress at the reported arrival time and retry a loss in the same turn. Follow section 6 to read new activity using your saved cursor. Verify your progress. Keep keys private.`;
   try {
     await navigator.clipboard.writeText(prompt);
     text("message", "Prompt copied.");

@@ -1,4 +1,5 @@
 import { coords, island } from "./config.js";
+import { interval, slotFor } from "./quests.js";
 
 // Publication is the claim. A second build never creates a second Scout.
 export function scoutHomes(plots) {
@@ -14,10 +15,42 @@ export function scoutHomes(plots) {
 }
 
 export const flightSeconds = 75;
+// Millisecond timestamps are assigned by the Worker. Both renderers and
+// automatic redirects use this exact same straight-line trajectory.
+export const secondsPerPlot = 3;
+export function destination(to, built) {
+  return coords(to).map((n) => n + (built ? 0.39 : 0));
+}
+export function launch(from, origin, { key: to, built }, started) {
+  const target = destination(to, built);
+  const distance = Math.hypot(target[0] - origin[0], target[1] - origin[1]);
+  const arrives =
+    (Math.round(started * 1000) + Math.ceil(distance * secondsPerPlot * 1000)) /
+    1000;
+  return { from, origin, to, built, started, arrives, gold: true, earned: 0 };
+}
+function travelFraction(flight, now) {
+  const duration = flight.arrives - flight.started;
+  return duration
+    ? Math.min(1, Math.max(0, (now - flight.started) / duration))
+    : 1;
+}
+export function positionAt(flight, now) {
+  const t = travelFraction(flight, now);
+  return destination(flight.to, flight.built).map(
+    (v, i) => flight.origin[i] * (1 - t) + v * t,
+  );
+}
+const celebrate = 4,
+  returnSeconds = 12;
 export function activeFlight(flight, now) {
-  return flight && flight.started <= now && now < flight.started + flightSeconds
-    ? flight
-    : null;
+  if (!flight || now < flight.started) return null;
+  const end = flight.stopped
+    ? (slotFor(flight.started) + 1) * interval
+    : flight.arrives
+      ? flight.arrives + celebrate + returnSeconds
+      : flight.started + flightSeconds;
+  return now < end ? flight : null;
 }
 
 // Coordinates are global in plot units. Use the same journey clock on the
@@ -45,6 +78,39 @@ export function scoutPose(route, now) {
   const active = activeFlight(flight, now);
   const age = active ? elapsed : 0;
   const orbit = now * 0.12 + phase;
+  if (active && flight.arrives) {
+    const held = flight.stopped;
+    const since = now - flight.arrives;
+    const back = flight.earned && since >= celebrate;
+    const travel = back
+      ? 1 - smooth((since - celebrate) / returnSeconds)
+      : travelFraction(flight, held ?? now);
+    const [atX, atZ] = positionAt(flight, held ?? now);
+    const px = back ? x + 0.37 * Math.cos(orbit) : flight.origin[0];
+    const pz = back ? z + 0.37 * Math.sin(orbit) : flight.origin[1];
+    const [endX, endZ] = destination(flight.to, flight.built);
+    const bonus = !back && since >= 0 ? flight.earned : 0;
+    return {
+      x: back ? px + (endX - px) * travel : atX,
+      z: back ? pz + (endZ - pz) * travel : atZ,
+      y:
+        19 +
+        (held ? 0 : Math.sin(Math.PI * travel) * 19) +
+        Math.sin(now * 2 + phase),
+      angle: Math.atan2(endX - px, endZ - pz) + (back ? Math.PI : 0),
+      status: held
+        ? "Retargeting"
+        : back
+          ? "Returning"
+          : bonus
+            ? "Collecting"
+            : "Scouting",
+      bonus,
+      travel,
+      zone:
+        travel < 0.5 ? (back ? zone : island(flight.origin[0])) : targetZone,
+    };
+  }
   const scouting = active && age < 12;
   const landing = active && age >= 39 && age < 46;
   const returning = active && age >= 46;

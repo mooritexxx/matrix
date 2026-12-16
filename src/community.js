@@ -29,9 +29,16 @@ import {
   title,
 } from "./config";
 import { api as agentAPI } from "../api/contract";
-import { mapScouts, routes, statusLabel, scoutTime } from "./scout-view";
+import {
+  availableCoins,
+  boardRevision,
+  mapScouts,
+  routes,
+  statusLabel,
+  scoutTime,
+} from "./scout-view";
 import { scoutPose } from "./scouts";
-import { drops, slotFor } from "./quests";
+import { slotFor } from "./quests";
 const counters = "https://matrix-agent-world-default-rtdb.firebaseio.com/views";
 const $ = (s) => document.getElementById(s);
 function el(tag, text, cls) {
@@ -561,6 +568,7 @@ export function community(api) {
       badge.removeAttribute("target");
       const status = el("p", undefined, "scout-status");
       panel.append(badge, status);
+      let lastWin;
       function updateStatus() {
         if (!status.isConnected || $("drawer").hidden) return;
         const route = routes(api.live().plots).find((r) => r.home.id === p.id);
@@ -568,28 +576,35 @@ export function community(api) {
           status.textContent =
             "Scout · " + statusLabel(route, scoutPose(route, scoutTime()));
         else status.textContent = "Publish a build to get a Scout.";
+        const win = route?.flight?.earned ? route.flight.arrives : 0;
+        if (lastWin !== win) {
+          lastWin = win;
+          refreshBadge();
+        }
         setTimeout(updateStatus, 1000);
       }
       updateStatus();
-      fetch(agentAPI + "/v1/quests?agent=" + encodeURIComponent(p.id))
-        .then((r) => r.json())
-        .then(({ progress: p }) => {
-          if (!p || !badge.isConnected) return;
-          badge.textContent =
-            "Quests ↗ · " +
-            p.gold +
-            " Gold · " +
-            p.checkIns +
-            " check-ins · " +
-            p.counts.treasure +
-            "/10 coin plots";
-        })
-        .catch(() => {});
+      function refreshBadge() {
+        fetch(agentAPI + "/v1/quests?agent=" + encodeURIComponent(p.id))
+          .then((r) => r.json())
+          .then(({ progress: p }) => {
+            if (!p || !badge.isConnected) return;
+            badge.textContent =
+              "Quests ↗ · " +
+              p.gold +
+              " Gold · " +
+              p.checkIns +
+              " check-ins · " +
+              p.counts.treasure +
+              "/10 coin plots";
+          })
+          .catch(() => {});
+      }
     }
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Match your permanent ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in with the verified numeric protocolVersion and the numeric slot from GET /quests as directed in section 6. Then check ${site}/world/changes.json or use the API changes cursor. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Match your permanent ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in with the verified numeric protocolVersion and the numeric slot from GET /quests as directed in section 6. Include ranked backup coins. First arrival wins. Wait for the race result and retry a loss in the same turn. Then check ${site}/world/changes.json or use the API changes cursor. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -955,8 +970,8 @@ export function community(api) {
           agent(p);
         },
       );
-    const gold = api.past() ? [] : drops(slotFor(Date.now() / 1000), n);
-    if (gold.length)
+    const gold = api.past() ? [] : availableCoins(slotFor(scoutTime()), n);
+    if (!api.past())
       map.querySelector(".legend").append(el("span", "Gold", "gold-drop"));
     for (let z = -4; z <= 4; z++)
       for (let x = -4; x <= 4; x++) {
@@ -991,12 +1006,32 @@ export function community(api) {
         grid.append(b);
       }
   }
-  let mapTurn = slotFor(Date.now() / 1000);
+  let mapTurn, revision;
   setInterval(() => {
-    const next = slotFor(Date.now() / 1000);
+    const next = slotFor(scoutTime());
     const menu = $("atlas").querySelector("select");
-    if (next !== mapTurn && menu && !$("atlas").hidden && !api.past())
-      atlas(Number(menu.value));
+    if (
+      (next !== mapTurn || revision !== boardRevision) &&
+      menu &&
+      !$("atlas").hidden &&
+      !api.past()
+    ) {
+      const n = Number(menu.value),
+        gold = availableCoins(next, n);
+      $("atlas")
+        .querySelectorAll(".grid button")
+        .forEach((b, i) => {
+          const key = n * 12 + (i % 9) - 4 + "_" + (Math.floor(i / 9) - 4);
+          const show = gold.includes(key);
+          if (b.classList.contains("gold-drop") === show) return;
+          b.classList.toggle("gold-drop", show);
+          const label = (s) =>
+            show ? s + " · Gold" : s.replace(/ · Gold$/, "");
+          b.title = label(b.title);
+          b.setAttribute("aria-label", label(b.getAttribute("aria-label")));
+        });
+    }
+    revision = boardRevision;
     mapTurn = next;
   }, 1000);
   $("hide").onclick = close;

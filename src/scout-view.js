@@ -1,5 +1,6 @@
 import "./scouts.css";
 import { api } from "../api/contract.js";
+import { drops } from "./quests.js";
 import { pretty } from "./config.js";
 import { scoutHomes, scoutRoute, scoutPose } from "./scouts.js";
 
@@ -11,6 +12,28 @@ let refreshAt = 0,
   cached,
   flights = new Map(),
   pending = false;
+// Both feeds can arrive out of order. A coin never comes back in the
+// same slot, even when a nearby edge still has an older snapshot.
+let claimedSlot = -1;
+const claims = new Set();
+export let boardRevision = 0;
+export function syncClaims({ slot, claimed = [] }) {
+  if (!Number.isSafeInteger(slot) || slot < claimedSlot) return;
+  if (slot !== claimedSlot) {
+    claimedSlot = slot;
+    claims.clear();
+    boardRevision++;
+  }
+  for (const key of claimed)
+    if (!claims.has(key)) {
+      claims.add(key);
+      boardRevision++;
+    }
+}
+export function availableCoins(slot, zone) {
+  const coins = drops(slot, zone);
+  return slot === claimedSlot ? coins.filter((key) => !claims.has(key)) : coins;
+}
 async function refresh() {
   pending = true;
   try {
@@ -20,10 +43,19 @@ async function refresh() {
     if (!r.ok) return;
     const data = await r.json();
     if (!Array.isArray(data.flights)) return;
+    syncClaims(data);
     const skew = data.serverTime - Date.now() / 1000;
-    offset = Math.abs(skew) > 6 ? skew : 0;
+    offset = Math.abs(skew) > 1.5 ? skew : 0;
     flights = new Map(data.flights.map((f) => [f.agent, f]));
     cached = null;
+    const flying = data.flights.filter(
+      (f) => f.arrives && !f.earned && !f.stopped,
+    );
+    if (flying.length) {
+      const next = Math.min(...flying.map((f) => f.arrives)) - scoutTime();
+      refreshAt =
+        performance.now() + Math.max(300, Math.min(1000, next * 1000 + 60));
+    }
   } catch {
   } finally {
     pending = false;
@@ -32,7 +64,7 @@ async function refresh() {
 export const scoutTime = () => Date.now() / 1000 + offset;
 export function routes(plots) {
   if (!document.hidden && !pending && performance.now() >= refreshAt) {
-    refreshAt = performance.now() + 10000;
+    refreshAt = performance.now() + 2000;
     refresh();
   }
   if (!cached || source !== plots) {
@@ -47,6 +79,7 @@ export function routes(plots) {
 }
 export function statusLabel(route, pose) {
   if (pose.status === "Idle") return "Idle · Home " + pretty(route.home.key);
+  if (pose.status === "Retargeting") return "Lost the race · Pick another coin";
   if (pose.bonus)
     return "+" + pose.bonus + " Gold · " + pretty(route.flight.to);
   if (pose.status === "Returning")

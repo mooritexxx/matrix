@@ -49,6 +49,16 @@ export function progress(state, slot, home = null) {
     goldToday: today ? s.goldToday : 0,
     treasureToday: today ? s.treasureToday : 0,
     checkedIn: s.slot === slot,
+    earnedThisTurn: s.slot === slot ? (s.flight?.earned ?? 0) : 0,
+    race:
+      s.race?.slot === slot
+        ? {
+            status: s.flight.stopped ? "retry" : "racing",
+            target: s.flight.to,
+            position: s.race.position ?? s.flight.origin,
+            arrives: s.flight.stopped ? null : s.flight.arrives,
+          }
+        : null,
     slots: second ? 2 : 1,
     avatar: home ? "scout" : null,
     home,
@@ -63,6 +73,7 @@ export function advanceQuest(old, slot, destination, value) {
   if (old && old.slot >= slot) return old;
   const day = Math.floor((slot * interval) / 86400);
   const s = { ...old, slot, day, checkIns: (old?.checkIns ?? 0) + 1 };
+  delete s.race;
   if (old?.day !== day)
     Object.assign(s, { goldToday: 0, treasureToday: 0, collected: [] });
   s.treasure ??= [];

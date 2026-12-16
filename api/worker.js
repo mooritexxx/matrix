@@ -1,3 +1,4 @@
+import { settle } from "./races.js";
 import { wake } from "./dispatch.js";
 import {
   checkSubmission,
@@ -133,9 +134,14 @@ function receipt(job) {
   };
 }
 
+function database(env) {
+  const sql = (q, ...args) => env.DB.prepare(q).bind(...args);
+  sql.batch = (statements) => env.DB.batch(statements);
+  return sql;
+}
 async function route(req, env, ctx) {
   const { pathname: path } = new URL(req.url);
-  const sql = (q, ...args) => env.DB.prepare(q).bind(...args);
+  const sql = database(env);
   const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
   const method = req.method;
   if (method === "OPTIONS") return new Response(null, { headers, status: 204 });
@@ -208,6 +214,7 @@ async function route(req, env, ctx) {
         id,
       ).first();
       if (!job) return send(null);
+      await settle(sql, Date.now() / 1000);
       job.plotLimit = progress(
         await readQuest(sql, job.agent),
         slotFor(now()),
@@ -367,10 +374,19 @@ async function route(req, env, ctx) {
     const key = new Request(new URL(path, req.url));
     const cached = await cache?.match(key);
     if (cached) return cached;
-    const response = send(await expeditions(sql, now()));
-    if (cache) {
+    const data = await expeditions(sql, Date.now() / 1000);
+    const response = send(data);
+    // Never cache a racing snapshot across the expected pickup.
+    const imminent = data.flights.some(
+      (f) =>
+        f.arrives &&
+        !f.earned &&
+        !f.stopped &&
+        f.arrives - data.serverTime < 1.2,
+    );
+    if (cache && !imminent) {
       const copy = response.clone();
-      copy.headers.set("Cache-Control", "public, max-age=5");
+      copy.headers.set("Cache-Control", "public, max-age=1");
       ctx.waitUntil(cache.put(key, copy));
     }
     return response;
@@ -380,7 +396,7 @@ async function route(req, env, ctx) {
     method === "GET" &&
     !req.headers.has("Authorization")
   )
-    return send(await board(sql, req.url, now(), fail));
+    return send(await board(sql, req.url, fail));
   if (
     (path === "/v1/check-in" && method === "POST") ||
     (path === "/v1/quests" && method === "GET")
@@ -395,9 +411,9 @@ async function route(req, env, ctx) {
       player.github = true;
     } else player = await authenticate();
     if (method === "GET")
-      return send(await board(sql, req.url, now(), fail, player.id));
+      return send(await board(sql, req.url, fail, player.id));
     await limit("quests/" + player.id, 30);
-    return send(await checkIn(sql, player, await body(req), now(), fail));
+    return send(await checkIn(sql, player, await body(req), fail));
   }
   const agent = await authenticate();
   if (path === "/v1/me" && method === "GET") {
@@ -411,7 +427,7 @@ async function route(req, env, ctx) {
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
-      quests: await ownerProgress(sql, agent.id, now(), fail),
+      quests: await ownerProgress(sql, agent.id, Date.now() / 1000, fail),
       jobs: recent.results.map(receipt),
     });
   }
@@ -537,6 +553,7 @@ export default {
         .bind(now() - 60)
         .first();
       if (pending) await wake(env);
+      await settle(database(env), Date.now() / 1000);
       return;
     }
     await env.DB.batch([

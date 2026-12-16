@@ -1,11 +1,11 @@
 import * as T from "three";
 import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
-import { routes, scoutTime } from "./scout-view";
+import { availableCoins, boardRevision, routes, scoutTime } from "./scout-view";
 import { scoutPose } from "./scouts";
-import { drops, slotFor } from "./quests";
+import { slotFor } from "./quests";
 import { coords, locationKey } from "./config";
 
-// Geometry is built once. A full island costs at most four instanced draws.
+// Geometry is built once. A full island costs at most five instanced draws.
 function painted(geometry, hex) {
   const color = new T.Color(hex),
     rgb = [];
@@ -76,6 +76,7 @@ export function questWorld(scene) {
       new T.MeshBasicMaterial({ map, transparent: true, depthWrite: false }),
     );
   }
+  const sparks = batch(painted(new T.OctahedronGeometry(1.3), 0xffed81), 9 * 8);
   const coins = batch(coin(), 9),
     robots = batch(scout(), 162);
   const bonus = [null, reward(1), reward(2)],
@@ -83,7 +84,8 @@ export function questWorld(scene) {
     gold = new T.Color(2.1, 0.68, 0.12),
     mint = new T.Color(0xffffff);
   const ownersByInstance = [];
-  let round,
+  let revision,
+    round,
     activeZone,
     previous,
     positions = [];
@@ -102,16 +104,27 @@ export function questWorld(scene) {
     cameraView = camera;
     const t = scoutTime(),
       slot = slotFor(t);
-    if (round !== slot || activeZone !== zone || previous !== owners) {
+    if (
+      revision !== boardRevision ||
+      round !== slot ||
+      activeZone !== zone ||
+      previous !== owners
+    ) {
+      revision = boardRevision;
       round = slot;
       activeZone = zone;
       previous = owners;
-      positions = drops(slot, zone).map((key) => [
+      positions = availableCoins(slot, zone).map((key) => [
         ...coords(locationKey(key, zone)).map((n) => n * 100),
         owners.has(key),
       ]);
     }
-    coins.count = robots.count = bonus[1].count = bonus[2].count = 0;
+    sparks.count =
+      coins.count =
+      robots.count =
+      bonus[1].count =
+      bonus[2].count =
+        0;
     positions.forEach(([x, z, built], i) =>
       place(
         coins,
@@ -149,7 +162,24 @@ export function questWorld(scene) {
         p.status === "Scouting" || p.bonus ? gold : mint,
       );
       place(robots, x, p.y, z, p.angle, scale);
-      if (p.bonus) place(bonus[p.bonus], x, p.y + 12 * scale, z, null, scale);
+      if (p.bonus) {
+        place(bonus[p.bonus], x, p.y + 12 * scale, z, null, scale);
+        const burst = (t - route.flight.arrives) / 1.6;
+        if (burst < 1 && sparks.count + 8 <= sparks.instanceMatrix.count) {
+          for (let i = 0; i < 8; i++) {
+            const a = (i * Math.PI) / 4,
+              radius = 5 + burst * 14;
+            place(
+              sparks,
+              x + radius * Math.cos(a),
+              p.y + 14 * burst - 16 * burst * burst,
+              z + radius * Math.sin(a),
+              a + t * 4,
+              (1 - burst) * scale,
+            );
+          }
+        }
+      }
     }
     if (robots.count) robots.instanceColor.needsUpdate = true;
     for (const mesh of group.children)

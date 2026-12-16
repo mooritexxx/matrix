@@ -67,7 +67,7 @@ test("activity uses stable cursors and UTC without changing old RSS identities o
   };
   const history = [event, { ...event, key: "0_0" }];
   const old = activity(history)
-    .filter((e) => e.protocolVersion !== 12)
+    .filter((e) => e.protocolVersion !== protocolInfo().protocolVersion)
     .map(({ cursor, ...e }) => e);
   old[0].time = event.time;
   writeActivity(dir, history, { plots: [] }, old);
