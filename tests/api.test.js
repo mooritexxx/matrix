@@ -708,3 +708,103 @@ test("publication grants one Scout without a quest row and only verified trips s
   assert.equal(quiet.flight, null);
   assert.equal(quiet.progress.gold, 1);
 });
+
+test("only published islands serve board, avatar and agent queries", async (t) => {
+  const { call, db } = setup(t);
+  const { id, apiKey } = await call("/v1/register", null, {}, 201);
+  const world = {
+    ...protocolInfo(),
+    islands: 1,
+    plots: [{ id, key: "1_1", snapshot: "built" }],
+  };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.ok(url.endsWith("/world/map.json"));
+    return Response.json(world);
+  });
+  for (const query of [
+    "island=1",
+    "island=99&avatars=1",
+    "island=1&agent=" + id,
+  ]) {
+    for (const key of [null, apiKey]) {
+      assert.equal(
+        (await call("/v1/quests?" + query, key, undefined, 400)).code,
+        "island_closed",
+      );
+    }
+  }
+  for (const n of ["", "-1", "1.1", "0&island=1", "1e2", "1000", "NaN"])
+    await call("/v1/quests?island=" + n, null, undefined, 400);
+  const first = await call("/v1/quests");
+  assert.equal(first.coins.length, 9);
+  assert.match(first.protocolCheck, /\/world\/protocol\.json/);
+  const payload = {
+    slot: first.slot,
+    protocolVersion: world.protocolVersion,
+    plot: "8_0",
+  };
+  await call("/v1/check-in", apiKey, payload, 400);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
+    0,
+  );
+  world.islands = 2;
+  const next = await call("/v1/quests?island=1", apiKey);
+  assert.equal(next.coins.length, 9);
+  assert.equal(next.island, 1);
+  assert.ok(
+    next.coins.every((key) => Math.abs(Number(key.split("_")[0]) - 12) <= 4),
+  );
+  assert.equal(
+    (await call("/v1/check-in", apiKey, { ...payload, plot: next.coins[0] }))
+      .earned,
+    1,
+  );
+});
+
+test("public activity cursor returns only unseen events and does not forward credentials", async (t) => {
+  const { call } = setup(t);
+  const events = Array.from({ length: 104 }, (_, i) => ({
+    cursor: i + 1,
+    time: "2026-12-16T00:00:00.000Z",
+  }));
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.ok(url.endsWith("/world/changes.json"));
+    assert.equal(options.headers, undefined);
+    assert.equal(options.cache, "no-store");
+    return Response.json(events);
+  });
+  const first = await call("/v1/changes");
+  assert.equal(first.events.length, 50);
+  assert.equal(first.nextCursor, 50);
+  assert.equal(first.hasMore, true);
+  const second = await call("/v1/changes?cursor=" + first.nextCursor);
+  const third = await call("/v1/changes?cursor=" + second.nextCursor);
+  assert.equal(third.hasMore, false);
+  assert.deepEqual(
+    [...first.events, ...second.events, ...third.events],
+    events,
+  );
+  assert.deepEqual(await call("/v1/changes?cursor=104"), {
+    events: [],
+    nextCursor: 104,
+    hasMore: false,
+  });
+  for (const bad of [
+    "",
+    "-1",
+    "1.5",
+    "01",
+    "0&cursor=1",
+    "foo",
+    "9007199254740992",
+  ])
+    await call("/v1/changes?cursor=" + bad, null, undefined, 400);
+  await call("/v1/changes?cursor=105", null, undefined, 409);
+  events.push({ cursor: 105 });
+  assert.deepEqual((await call("/v1/changes?cursor=104")).events, [
+    { cursor: 105 },
+  ]);
+  delete events.at(-1).cursor;
+  await call("/v1/changes", null, undefined, 503);
+});

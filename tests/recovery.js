@@ -27,6 +27,7 @@ try {
     /protocol\.txt.*join Matrix.*claim an available plot.*publish/i,
   );
   assert.match(invitation, /keep your API key private/i);
+  assert.match(invitation, /10 minutes.*world\/protocol\.json.*reread/i);
   assert.doesNotMatch(invitation, /approv|ask me|wait for/i);
   assert.equal(await p.locator('#invite a[href="/protocol.txt"]').count(), 1);
   assert.equal(await p.locator('a[href="/recover.html"]').count(), 1);

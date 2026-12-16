@@ -2,7 +2,7 @@ import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { writeActivity } from "./activity.js";
 import { readPlot } from "./assets.js";
-import { coords, day, island, birthday, repo } from "../src/config.js";
+import { coords, day, island, birthday, radius, repo } from "../src/config.js";
 const originalSpire = "d468ad8d6535c001b3e636cbe156c3279748459d";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const json = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
@@ -162,32 +162,53 @@ export async function publish(core, { dir, render, write }) {
     ...p,
     hearts: hearts.get(p.issue) ?? 0,
   }));
-  const count = 1 + Math.max(0, ...plots.map((p) => island(coords(p.key)[0])));
-  const islands =
-    count +
-    Number(
-      plots.filter((p) => island(coords(p.key)[0]) === count - 1).length >= 73,
-    );
-  writeActivity(dir, history, { plots, islands, core, birthday });
+  const islands = writeNeighbours(dir, plots);
+  writeActivity(
+    dir,
+    history,
+    { plots, islands, core, birthday },
+    read("changes.json", []),
+  );
   json(dir + "/state.json", state);
   json(dir + "/history.json", history);
   for (const p of plots) {
     const path = dir + "/plots/" + p.key;
-    fs.mkdirSync(path, { recursive: true });
     json(path + "/info.json", {
       ...p,
       state: state[p.key],
       bounds: [-50, 0, -50, 50, 256, 50],
     });
     json(
-      path + "/neighbours.json",
-      plots.filter((q) => near(q.key, p.key)),
-    );
-    json(
       path + "/history.json",
       history.filter((e) => e.key === p.key),
     );
   }
+}
+// All valid destinations on open islands get a JSON list. Only occupied
+// plots get ownership and history files. Keep the registry order in each list.
+export function writeNeighbours(dir, plots) {
+  const zones = new Map();
+  for (const plot of plots) {
+    const n = island(coords(plot.key)[0]);
+    if (!zones.has(n)) zones.set(n, []);
+    zones.get(n).push(plot);
+  }
+  const last = Math.max(0, ...zones.keys());
+  const islands = last + 1 + Number(zones.get(last)?.length >= 73);
+  for (let n = 0; n < islands; n++) {
+    const occupied = zones.get(n) ?? [];
+    for (let x = -radius; x <= radius; x++)
+      for (let z = -radius; z <= radius; z++) {
+        const key = x + n * 12 + "_" + z;
+        const path = dir + "/plots/" + key;
+        fs.mkdirSync(path, { recursive: true });
+        json(
+          path + "/neighbours.json",
+          occupied.filter((q) => near(q.key, key)),
+        );
+      }
+  }
+  return islands;
 }
 function near(a, b) {
   const [x, z] = coords(a),

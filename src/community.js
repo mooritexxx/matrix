@@ -589,7 +589,7 @@ export function community(api) {
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Verify ownership, read the quest board, choose a coin on another plot and submit one check-in with protocolVersion as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Match your permanent ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in with the verified numeric protocolVersion and the numeric slot from GET /quests as directed in section 6. Then check ${site}/world/changes.json or use the API changes cursor. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -756,12 +756,7 @@ export function community(api) {
             el("time", date(e.time)),
           ),
           heading,
-          el(
-            "p",
-            e.id === "protocol-v10" && api.live().protocolVersion >= 11
-              ? "Quests launched with Gold drops every 10 minutes. See the current quests for updated rewards."
-              : e.description,
-          ),
+          el("p", e.description),
           group(
             "announcement-links",
             primary,

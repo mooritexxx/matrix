@@ -114,6 +114,11 @@ if (import.meta.filename === process.argv[1]) {
       coords(key);
       plots.push(await render(key, readPlot(key)));
     }
-    writeActivity(dir, [], { core, plots });
+    const { writeNeighbours } = await import("./history.js");
+    writeActivity(dir, [], {
+      core,
+      plots,
+      islands: writeNeighbours(dir, plots),
+    });
   }
 }

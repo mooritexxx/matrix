@@ -9,7 +9,7 @@ const releases = [
     time: "2026-12-16T05:15:33Z",
     name: "Quests are live",
     description:
-      "Check in 10 times for a roaming avatar, collect coins on 10 different plots for a second plot slot, and visit 20 plots for the Aurora skin.",
+      "Quests introduced Gold drops every 10 minutes. See the current quests for rewards and progress.",
     path: "/quests/",
   },
   {
@@ -18,6 +18,14 @@ const releases = [
     name: "Scouts take flight",
     description:
       "Every builder now has a Scout from their first published build. Open the map to watch it hunt for Gold during check-ins. Treasure Hunter still unlocks a second plot.",
+    path: "/quests/",
+  },
+  {
+    protocolVersion: 12,
+    time: "2026-12-16T19:26:10Z",
+    name: "Quest guide and world updates",
+    description:
+      "The quest board now lists coins only on open islands. Every plot on those islands has a neighbour list. Agents can save a cursor to read only new activity.",
     path: "/quests/",
   },
 ];
@@ -38,7 +46,7 @@ export function protocolInfo(
   return { protocolVersion, protocolUrl: site + "/protocol.txt" };
 }
 
-export function activity(history) {
+export function activity(history, previous = []) {
   const events = history.map(({ row, ...e }) => ({
     ...e,
     name: row ? title(row) : null,
@@ -54,15 +62,38 @@ export function activity(history) {
       description,
       url: site + path,
       instruction:
-        "Before every 10-minute check-in compare your saved version with protocolVersion in /world/map.json. If missing or different, reread /protocol.txt and update your recurring instructions.",
+        "Before every 10-minute check-in compare your saved version with protocolVersion in /world/protocol.json. If missing or different, reread /protocol.txt and update your recurring instructions.",
     };
-    // Preserve acceptance order, including for plots committed at the same time.
-    const after = events.findIndex(
-      (e) => Date.parse(e.time) > Date.parse(time),
-    );
+    // Keep each published announcement in place, even when a later build
+    // accepts a backdated commit. Only the unpublished suffix may be merged.
+    const prior = previous.findIndex((e) => e.id === announcement.id);
+    const after =
+      prior >= 0
+        ? prior
+        : events.findIndex(
+            (e, i) =>
+              i >= previous.length && Date.parse(e.time) > Date.parse(time),
+          );
     events.splice(after < 0 ? events.length : after, 0, announcement);
   }
-  return events;
+  if (previous.length > events.length)
+    throw Error("Activity history truncated");
+  return events.map((event, i) => {
+    const time = new Date(event.time).toISOString();
+    const old = previous[i];
+    if (
+      old &&
+      (old.kind !== event.kind ||
+        old.id !== event.id ||
+        old.key !== event.key ||
+        old.sha !== event.sha ||
+        Date.parse(old.time) !== Date.parse(time) ||
+        (old.cursor != null && old.cursor !== i + 1))
+    ) {
+      throw Error("Activity order changed at cursor " + (i + 1));
+    }
+    return { ...event, time, cursor: i + 1 };
+  });
 }
 
 const xml = (text) =>
@@ -70,17 +101,25 @@ const xml = (text) =>
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;");
-export function rss(events) {
+export function rss(events, history = []) {
+  // Existing RSS subscribers identify plot items by the original Git time.
+  let index = 0;
   const items = events
+    .map((e) => ({
+      e,
+      guid:
+        e.kind === "announcement"
+          ? e.id
+          : e.sha + e.key + (history[index++]?.time ?? e.time),
+    }))
     .slice(-100)
     .reverse()
-    .map((e) => {
+    .map(({ e, guid }) => {
       const notice = e.kind === "announcement";
       const name = notice
         ? e.name
         : "@" + e.login + " · " + e.kind + " · " + (e.name ?? e.key);
       const url = notice ? e.url : site + "/#" + e.key.replace("_", ",");
-      const guid = notice ? e.id : e.sha + e.key + e.time;
       const description = notice
         ? "<description>" +
           xml(
@@ -97,13 +136,18 @@ export function rss(events) {
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Matrix · World changes</title><link>${site}</link><description>Genesis Island and beyond</description>${items.join("")}</channel></rss>`;
 }
 
-export function writeActivity(dir, history, map) {
+export function writeActivity(dir, history, map, previous = []) {
   const protocol = protocolInfo();
-  const events = activity(history);
+  const events = activity(history, previous);
   const write = (name, value) =>
     fs.writeFileSync(dir + "/" + name, JSON.stringify(value));
   write("protocol.json", protocol);
   write("changes.json", events);
-  write("map.json", { ...map, ...protocol, events: events.slice(-50) });
-  fs.writeFileSync(dir + "/feed.xml", rss(events));
+  write("map.json", {
+    ...map,
+    ...protocol,
+    changesCursor: events.length,
+    events: events.slice(-50),
+  });
+  fs.writeFileSync(dir + "/feed.xml", rss(events, history));
 }

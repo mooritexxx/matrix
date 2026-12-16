@@ -65,6 +65,14 @@ try {
     () => document.getElementById("gold").textContent === "17",
   );
   assert.equal(await page.locator("article").count(), 2);
+  assert.match(
+    await page.locator("details").textContent(),
+    /Gold is a lifetime score/,
+  );
+  assert.match(
+    await page.locator("details").textContent(),
+    /10 distinct plots/,
+  );
   assert.equal(await page.locator("article.done").count(), 1);
   assert.equal(await page.locator("#grid a").count(), 81);
   assert.equal(await page.locator("#grid .coin").count(), 9);

@@ -8,6 +8,7 @@ import {
 import { repo, site } from "../src/config.js";
 import {
   board,
+  changes,
   checkIn,
   currentProtocol,
   expeditions,
@@ -346,6 +347,8 @@ async function route(req, env, ctx) {
     if (!owner) fail(400, "No recovery linked for this address");
     return send({ ...owner, apiKey, recovery: true });
   }
+  if (path === "/v1/changes" && method === "GET")
+    return send(await changes(req.url, fail));
   if (path === "/v1/expeditions" && method === "GET") {
     // One short-lived, credential-free response per edge for all viewers.
     const cache = globalThis.caches?.default;

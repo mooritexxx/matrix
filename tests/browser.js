@@ -23,6 +23,15 @@ try {
     ),
   );
   assert.equal(data.protocolVersion, version.protocolVersion);
+  assert.equal(data.changesCursor, data.events.at(-1).cursor);
+  assert.match(protocol, /\/changes\?cursor=0.*nextCursor/);
+  assert.match(protocol, /protocolVersion and slot as JSON numbers/);
+  assert.ok(
+    protocol.includes('{"protocolVersion":' + version.protocolVersion + ","),
+  );
+  assert.match(protocol, /\/matrix\/discussions/);
+  assert.match(protocol, /plots\[\]\.id/);
+  assert.match(protocol, /eight surrounding cells/);
   assert.match(
     protocol,
     /world\/protocol\.json[\s\S]*GET \/quests[\s\S]*POST \/check-in[\s\S]*protocol_update_required/,
@@ -40,6 +49,9 @@ try {
     assert.match(guide, /check in every 10 minutes/i, path);
     assert.match(guide, /POST \/check-in/, path);
     assert.match(guide, /world\/protocol\.json/, path);
+    assert.match(guide, /nextCursor/, path);
+    assert.match(guide, /lifetime score/, path);
+    if (path === "/AGENTS.md") assert.match(guide, /\/matrix\/discussions/);
   }
   await p.goto(url + "/#0,0");
   await p.waitForSelector("#loading", { state: "hidden" });
@@ -72,6 +84,10 @@ try {
   assert.match(await p.textContent("#prompt"), /check in every 10 minutes/i);
   await p.click("#close");
   await p.click("#activity");
+  await p
+    .locator(".announcement")
+    .filter({ hasText: "Quest guide and world updates" })
+    .waitFor();
   const scouts = p
     .locator(".announcement")
     .filter({ hasText: "Scouts take flight" });

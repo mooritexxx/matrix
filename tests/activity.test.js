@@ -54,3 +54,78 @@ test("version discovery, releases and plot history stay separate across repeated
     /announcement/,
   );
 });
+
+test("activity uses stable cursors and UTC without changing old RSS identities or replay times", (t) => {
+  const dir = fs.mkdtempSync(os.tmpdir() + "/matrix-feed-");
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const event = {
+    sha: "abc",
+    key: "1_1",
+    login: "test",
+    kind: "built",
+    time: "2026-12-14T00:15:00-07:00",
+  };
+  const history = [event, { ...event, key: "0_0" }];
+  const old = activity(history)
+    .filter((e) => e.protocolVersion !== 12)
+    .map(({ cursor, ...e }) => e);
+  old[0].time = event.time;
+  writeActivity(dir, history, { plots: [] }, old);
+  const changes = JSON.parse(fs.readFileSync(dir + "/changes.json"));
+  const map = JSON.parse(fs.readFileSync(dir + "/map.json"));
+  assert.equal(map.changesCursor, changes.length);
+  assert.deepEqual(map.events, changes);
+  assert.deepEqual(
+    changes.map((e) => e.cursor),
+    changes.map((_, i) => i + 1),
+  );
+  assert.ok(changes.every((e) => e.time === new Date(e.time).toISOString()));
+  assert.equal(changes[0].time, "2026-12-14T07:15:00.000Z");
+  assert.equal(history[0].time, "2026-12-14T00:15:00-07:00");
+  for (const e of changes.filter((e) => e.kind === "announcement")) {
+    assert.match(e.instruction, /\/world\/protocol\.json/);
+    assert.doesNotMatch(e.instruction, /\/world\/map\.json/);
+    assert.doesNotMatch(e.description, /Aurora|20 plots|10 times/i);
+  }
+  const feed = fs.readFileSync(dir + "/feed.xml", "utf8");
+  assert.ok(feed.includes("abc1_1" + event.time));
+  assert.doesNotMatch(feed, /Aurora|20 plots|10 times/i);
+  const next = activity(
+    [...history, { ...event, key: "2_0", time: "2026-12-01T00:00:00Z" }],
+    changes,
+  );
+  assert.deepEqual(next.slice(0, -1), changes);
+  assert.equal(next.at(-1).cursor, changes.length + 1);
+  assert.throws(() => activity(history.toReversed(), changes), /order changed/);
+  assert.throws(() => activity([], changes), /truncated/);
+});
+
+test("all open cells have JSON neighbours including reservations and diagonals", async (t) => {
+  const { writeNeighbours } = await import("../scripts/history.js");
+  const dir = fs.mkdtempSync(os.tmpdir() + "/matrix-neighbours-");
+  t.after(() => fs.rmSync(dir, { force: true, recursive: true }));
+  const neighbours = (key) =>
+    JSON.parse(fs.readFileSync(dir + "/plots/" + key + "/neighbours.json")).map(
+      (p) => p.key,
+    );
+  const plots = [
+    { key: "1_1", snapshot: "built" },
+    { key: "1_0" },
+    { key: "2_0" },
+  ];
+  assert.equal(writeNeighbours(dir, plots), 1);
+  assert.equal(fs.readdirSync(dir + "/plots").length, 81);
+  assert.deepEqual(neighbours("0_0"), ["1_1", "1_0"]);
+  assert.deepEqual(neighbours("1_0"), ["1_1", "2_0"]);
+  assert.deepEqual(neighbours("-4_-4"), []);
+  assert.ok(!fs.existsSync(dir + "/plots/8_0"));
+  assert.ok(!fs.existsSync(dir + "/plots/0_0/info.json"));
+  const full = Array.from({ length: 73 }, (_, i) => ({
+    key: (i % 9) - 4 + "_" + (Math.floor(i / 9) - 4),
+  }));
+  assert.equal(writeNeighbours(dir, full), 2);
+  assert.equal(neighbours("0_0").length, 8);
+  assert.equal(neighbours("-4_-4").length, 3);
+  assert.deepEqual(neighbours("8_0"), []);
+  assert.ok(!fs.existsSync(dir + "/plots/6_0"));
+});

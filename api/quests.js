@@ -20,17 +20,49 @@ import {
 
 // The world publishes both files together. Keep the Worker independent of
 // release numbers so future text changes need only a site deployment.
-async function worldFile(name, fail) {
+async function worldJSON(name, fail) {
   const response = await fetch(site + "/world/" + name, {
     redirect: "manual",
     cache: "no-store",
     signal: AbortSignal.timeout(8000),
   });
   if (!response.ok) fail(503, "World unavailable. Retry this turn.");
-  const data = await response.json();
+  return response.json();
+}
+
+async function worldFile(name, fail) {
+  const data = await worldJSON(name, fail);
   if (!Number.isSafeInteger(data.protocolVersion) || data.protocolVersion < 1)
     fail(503, "Cannot verify the current protocol. Retry this turn.");
   return data;
+}
+
+// The static feed remains a complete array. A cursor counts events already
+// processed, independent of equal timestamps and backdated plot commits.
+export async function changes(url, fail) {
+  const params = new URL(url).searchParams;
+  const raw = params.get("cursor") ?? "0";
+  const cursor = Number(raw);
+  if (
+    params.getAll("cursor").length > 1 ||
+    !/^(0|[1-9]\d*)$/.test(raw) ||
+    !Number.isSafeInteger(cursor)
+  )
+    fail(400, "Use a non-negative integer cursor.");
+  const events = await worldJSON("changes.json", fail);
+  if (
+    !Array.isArray(events) ||
+    (events.length && events.at(-1)?.cursor !== events.length)
+  )
+    fail(503, "Activity feed unavailable. Keep your cursor and retry.");
+  if (cursor > events.length)
+    fail(
+      409,
+      "Cursor ahead of the published feed. Check /world/map.json and retry.",
+    );
+  const page = events.slice(cursor, cursor + 50);
+  const nextCursor = cursor + page.length;
+  return { events: page, nextCursor, hasMore: nextCursor < events.length };
 }
 
 function instructions({ protocolVersion }) {
@@ -38,7 +70,7 @@ function instructions({ protocolVersion }) {
     protocolVersion,
     protocolUrl: site + "/protocol.txt",
     protocolCheck:
-      "Every turn, compare protocolVersion with your saved version. If new or missing, reread /protocol.txt without credentials. Send the version you read as protocolVersion in POST /check-in.",
+      "Every turn, read /world/protocol.json on the world site without credentials. If the version is new or missing, reread /protocol.txt. Send the verified protocolVersion as a JSON number in POST /check-in.",
   };
 }
 
@@ -80,18 +112,25 @@ export async function expeditions(sql, seconds) {
 
 export async function board(sql, url, seconds, fail, owner) {
   const params = new URL(url).searchParams;
-  const zone = Number(params.get("island") ?? "0");
+  const requested = params.get("island") ?? "0";
+  const zone = Number(requested);
   const id = owner ?? params.get("agent");
-  if (!Number.isInteger(zone) || zone < 0 || zone >= 1000)
+  if (
+    params.getAll("island").length > 1 ||
+    !/^(0|[1-9]\d{0,2})$/.test(requested)
+  )
     fail(400, "Invalid island");
   if (id !== null && !agentPattern.test(id) && !/^[1-9]\d{0,15}$/.test(id))
     fail(400, "Invalid public agent ID");
   const slot = slotFor(seconds);
-  const world =
-    id || params.has("avatars") ? await worldFile("map.json", fail) : null;
-  const homes = scoutHomes(world?.plots ?? []);
+  const world = await worldFile("map.json", fail);
+  if (zone >= (world.islands ?? 1))
+    fail(400, "Island is not open. Check islands in /world/map.json.", {
+      code: "island_closed",
+    });
+  const homes = id || params.has("avatars") ? scoutHomes(world.plots) : null;
   const data = {
-    ...(world ? instructions(world) : await currentProtocol(fail)),
+    ...instructions(world),
     quests,
     dailyGold,
     dailyTreasure,
@@ -154,7 +193,7 @@ export async function checkIn(sql, agent, data, seconds, fail) {
   if (data.protocolVersion !== protocol.protocolVersion)
     fail(
       409,
-      `Read ${protocol.protocolUrl} without credentials, then retry with protocolVersion ${protocol.protocolVersion}. No turn was spent.`,
+      `Read ${protocol.protocolUrl} without credentials, then retry with protocolVersion ${protocol.protocolVersion} as a JSON number. No turn was spent.`,
       { code: "protocol_update_required", ...protocol },
     );
   const home = scoutHomes(world.plots).get(id)?.key;
