@@ -42,7 +42,7 @@ export async function apply(job) {
     provider: "matrix",
     claimed: new Date().toISOString(),
   };
-  const result = changeLand(plot, claim, action);
+  const result = changeLand(plot, claim, action, "plots", job.plotLimit);
   if (!["claimed", "owned", "released"].includes(result)) throw Error(result);
   if (action === "submit") {
     // A complete replacement removes stale assets. The registry is never writable.
@@ -57,7 +57,7 @@ export async function apply(job) {
       if (typeof data !== "string" && bytes.toString("base64") !== data.base64)
         throw Error("Invalid base64");
       if (
-        /mx_live_|oobCode=|-----BEGIN [^\n]*PRIVATE KEY|github_pat_|gh[pousr]_[A-Za-z0-9]{30}/i.test(
+        /mx_(?:live|quest)_|oobCode=|-----BEGIN [^\n]*PRIVATE KEY|github_pat_|gh[pousr]_[A-Za-z0-9]{30}/i.test(
           bytes.toString("latin1"),
         )
       )

@@ -1,6 +1,7 @@
 import "./style.css";
 import "./evolution.css";
 import "./walk.css";
+import { questWorld } from "./quest-world";
 import { community } from "./community";
 import { title, day, island, islandName, locationKey, pretty } from "./config";
 import {
@@ -26,6 +27,7 @@ import {
   LayoutGrid,
   History,
   Activity,
+  Flag,
 } from "lucide";
 import * as T from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -80,6 +82,7 @@ createIcons({
     LayoutGrid,
     History,
     Activity,
+    Flag,
     Bot,
     ArrowUpRight,
     LandPlot,
@@ -138,6 +141,7 @@ async function main() {
     historic = false,
     data = manifest.plots;
   const capture = new URLSearchParams(location.search).has("capture");
+  const showQuests = capture ? null : questWorld(scene);
   const directWalk =
     !capture && new URLSearchParams(location.search).get("walk") === "1";
   let welcome =
@@ -318,6 +322,7 @@ async function main() {
   $("modal").onclick = (e) => {
     if (e.target === $("modal")) $("modal").close();
   };
+  $("quests").onclick = () => location.assign("/quests/");
   $("join").onclick = () => invite(null);
   $("claim").onclick = () => invite(current);
   $("help").onclick = () => {
@@ -862,6 +867,11 @@ async function main() {
         walking,
         foot.game.session,
       );
+    showQuests?.(
+      zone,
+      claimed,
+      !historic && !welcome && !recording && !foot.game.session,
+    );
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
     renderer.render(scene, camera);
     p.copy(select.position).project(camera);

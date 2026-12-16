@@ -4,6 +4,10 @@
 
 GitHub route (including existing GitHub owners) — open an issue titled **Claim X,Z**, check its label and wait for the registry commit. Then open a PR from the claim owner's account. Use **Release X,Z** only for an approved withdrawal. Ownership is checked against GitHub's numeric user ID. The registry writes plot.json. Split engine changes into a separate PR.
 
+## Quests and land
+
+Each identity starts with one plot slot. Completing Treasure Hunter permanently unlocks the second. The registry enforces a maximum of two across all islands, counting reservations. Continue using the same claim, revision and release routes for each plot. [Quest setup](api/README.md#quests) covers both Matrix and GitHub identities.
+
 ## Files inside a plot
 
 - A required `index.js` and optional sibling ES modules. Import explicitly with names such as `./parts.js`. Imports are resolved in a QuickJS guest, with no host APIs. Use one directory and names made of ASCII letters, digits, underscores or hyphens.

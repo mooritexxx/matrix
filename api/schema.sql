@@ -27,3 +27,18 @@ CREATE TABLE IF NOT EXISTS payloads (
  PRIMARY KEY(job,part)
 );
 CREATE TABLE IF NOT EXISTS quotas (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);
+
+-- Progress is bounded to 20 visits, 10 quest plots and one day's pickups.
+-- GitHub owners use their numeric ID as text, Matrix IDs start with mx_.
+CREATE TABLE IF NOT EXISTS quest_progress (
+ agent TEXT PRIMARY KEY,
+ slot INTEGER NOT NULL,
+ zone INTEGER NOT NULL,
+ state TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS quest_zone ON quest_progress(zone);
+CREATE TABLE IF NOT EXISTS quest_keys (
+ owner TEXT PRIMARY KEY,
+ key_hash TEXT NOT NULL UNIQUE,
+ issue INTEGER NOT NULL
+);

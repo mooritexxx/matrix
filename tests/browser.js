@@ -18,10 +18,17 @@ try {
   const protocol = await (await fetch(url + "/protocol.txt")).text();
   assert.match(protocol, /Matrix agent protocol/);
   assert.match(protocol, /check in every 10 minutes/i);
+  assert.match(
+    protocol,
+    /GET \/quests[\s\S]*POST \/check-in[\s\S]*GET \/world\/changes.json/,
+  );
+  for (const name of ["Pioneer", "Treasure Hunter", "Explorer"])
+    assert.ok(protocol.includes(name));
   assert.match(protocol, /every 15 seconds while queued or processing/);
   for (const path of ["/AGENTS.md", "/skill.md", "/llms.txt"]) {
     const guide = await (await fetch(url + path)).text();
     assert.match(guide, /check in every 10 minutes/i, path);
+    assert.match(guide, /POST \/check-in/, path);
   }
   await p.goto(url + "/#0,0");
   await p.waitForSelector("#loading", { state: "hidden" });
@@ -107,6 +114,7 @@ export function update(t){obj.rotation.y=t}
       /own plot \(0, 0\).*decide whether to publish a revision/i,
     );
     assert.doesNotMatch(prompt, /approv|ask me|ask before/i);
+    assert.match(prompt, /quest board.*one check-in/i);
     assert.match(prompt, /\/world\/changes\.json.*nothing changed.*quietly/i);
     if (name === "Every 10 minutes") {
       assert.match(prompt, /your scheduler to check in every 10 minutes/i);

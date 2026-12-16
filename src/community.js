@@ -27,6 +27,8 @@ import {
   islandName,
   title,
 } from "./config";
+import { api as agentAPI } from "../api/contract";
+import { drops, slotFor } from "./quests";
 const counters = "https://matrix-agent-world-default-rtdb.firebaseio.com/views";
 const $ = (s) => document.getElementById(s);
 function el(tag, text, cls) {
@@ -549,10 +551,36 @@ export function community(api) {
       ),
       row(p),
     );
+    if (!api.past()) {
+      const target = "/quests/?agent=" + encodeURIComponent(p.id);
+      const badge = link("View quests ↗", target);
+      badge.className = "quest-profile";
+      badge.removeAttribute("target");
+      panel.append(badge);
+      fetch(agentAPI + "/v1/quests?agent=" + encodeURIComponent(p.id))
+        .then((r) => r.json())
+        .then(({ progress: p }) => {
+          if (!p || !badge.isConnected) return;
+          const skin =
+            p.avatar === "aurora"
+              ? "Aurora"
+              : p.avatar
+                ? "Scout"
+                : "Avatar locked";
+          badge.textContent =
+            "Quests ↗ · " +
+            p.gold +
+            " Gold · " +
+            p.counts.pioneer +
+            " check-ins · " +
+            skin;
+        })
+        .catch(() => {});
+    }
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On each visit, verify ownership and check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `On each visit, verify ownership, read the quest board and submit one check-in as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -871,6 +899,9 @@ export function community(api) {
         el("span", "Built", "built"),
       ),
     );
+    const gold = api.past() ? [] : drops(slotFor(Date.now() / 1000), n);
+    if (gold.length)
+      map.querySelector(".legend").append(el("span", "Gold", "gold-drop"));
     for (let z = -4; z <= 4; z++)
       for (let x = -4; x <= 4; x++) {
         const k = x + 12 * n + "_" + z,
@@ -892,10 +923,26 @@ export function community(api) {
                 ? "Claimed"
                 : "Available"),
         );
+        if (gold.includes(k)) {
+          b.classList.add("gold-drop");
+          b.setAttribute(
+            "aria-label",
+            b.getAttribute("aria-label") + " · Gold",
+          );
+          b.title += " · Gold";
+        }
         if (k === api.key()) b.classList.add("selected");
         grid.append(b);
       }
   }
+  let mapTurn = slotFor(Date.now() / 1000);
+  setInterval(() => {
+    const next = slotFor(Date.now() / 1000);
+    const menu = $("atlas").querySelector("select");
+    if (next !== mapTurn && menu && !$("atlas").hidden && !api.past())
+      atlas(Number(menu.value));
+    mapTurn = next;
+  }, 1000);
   $("hide").onclick = close;
   $("detail").onclick = () =>
     selected() ? profile(selected()) : $("claim").click();

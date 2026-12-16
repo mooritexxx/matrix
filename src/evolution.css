@@ -1179,3 +1179,69 @@ body:has(#drawer:not([hidden])) #replay {
     display: none;
   }
 }
+/* Allow seven world controls to share the toolbar without overlapping the brand. */
+@media (min-width: 1121px) and (max-width: 1370px) {
+  #toolbar button {
+    padding-inline: 6px;
+    gap: 4px;
+  }
+}
+@media (min-width: 1121px) and (max-width: 1220px) {
+  #toolbar button {
+    flex-direction: column;
+    min-width: 64px;
+    font-size: 12px;
+  }
+}
+@media (max-width: 740px) {
+  #toolbar {
+    grid-template-columns: 3fr 1px 4fr;
+  }
+  #library {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 405px) {
+  #toolbar button {
+    font-size: 10px;
+  }
+}
+@media (max-width: 350px) {
+  #toolbar button {
+    font-size: 9px;
+  }
+}
+@media (max-height: 535px) and (min-width: 694px) {
+  #library {
+    flex: 1.33;
+  }
+}
+.grid button.gold-drop {
+  position: relative;
+}
+.grid button.gold-drop::after,
+.legend .gold-drop::before {
+  content: "";
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #ffce37;
+  border: 1px solid #fff6af;
+  box-shadow: 0 1px 2px #694610;
+}
+.grid button.gold-drop::after {
+  position: absolute;
+  right: 4%;
+  top: 4%;
+  width: clamp(5px, 1vw, 10px);
+  height: auto;
+  aspect-ratio: 1;
+}
+#panel .quest-profile {
+  color: var(--gold);
+  margin: 8px 0;
+  display: block;
+  font-size: 13px;
+  line-height: 1.6;
+}

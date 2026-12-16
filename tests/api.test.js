@@ -438,3 +438,124 @@ test("local and API checks both allow 35 contributed files plus a registry entry
   fs.writeFileSync(path.join(dir, "plot.json"), "{}");
   assert.match(check(), /Initial frame PNG/);
 });
+
+test("quest turns authenticate, validate the world and grant each reward exactly once", async (t) => {
+  const { call, db, token } = setup(t);
+  const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
+  const other = await call("/v1/register", null, {}, 201);
+  let turn = 144 * 21000;
+  t.mock.method(Date, "now", () => turn * 600000);
+  const own = { id, key: "1_1", snapshot: "mine" };
+  const world = { islands: 1, plots: [own] };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://matrix-agent-world.web.app/world/map.json");
+    return Response.json(world);
+  });
+  const board = () => call("/v1/quests", key);
+  const visit = (plot, status) =>
+    call("/v1/check-in", key, { plot, slot: turn }, status);
+  const initial = await board();
+  assert.equal(initial.quests.length, 3);
+  assert.equal(initial.progress.slots, 1);
+  await call("/v1/check-in", null, {}, 401);
+  await call("/v1/check-in", other.apiKey, {}, 403);
+  await call("/v1/check-in", key, { plot: "2_2" }, 400);
+  await call("/v1/check-in", key, { plot: "2_2", slot: turn - 1 }, 409);
+  await visit(own.key, 400);
+  await visit("8_1", 400);
+  await visit("garbage", 400);
+  assert.equal((await board()).progress.counts.pioneer, 0);
+  const used = new Set();
+  for (let day = 0; day < 5; day++) {
+    turn = 144 * (21000 + day);
+    for (let step = 0; step < 4; step++, turn++) {
+      const { coins } = await board();
+      const plot = coins.find((k) => k !== own.key && !used.has(k));
+      assert.ok(plot);
+      used.add(plot);
+      world.plots[1] = { key: plot, id: other.id, snapshot: "other" };
+      const results = await Promise.all([visit(plot), visit(plot)]);
+      assert.equal(results.filter((r) => r.recorded).length, 1);
+      const { progress: p, earned } = results.find((r) => r.recorded);
+      assert.equal(earned, 2);
+      assert.equal(p.counts.pioneer, used.size);
+      assert.equal(p.counts.explorer, used.size);
+      assert.equal(p.counts.treasure, day * 2 + Math.min(2, step + 1));
+      assert.equal(p.goldToday, 2 * (step + 1));
+      assert.equal(p.slots, day === 4 && step >= 1 ? 2 : 1);
+      assert.equal(
+        p.avatar,
+        used.size < 10 ? null : used.size === 20 ? "aurora" : "scout",
+      );
+    }
+  }
+  const me = await call("/v1/me", key);
+  assert.equal(me.quests.gold, 40);
+  const shared = await call("/v1/quests?avatars=1&agent=" + id);
+  assert.equal(shared.avatars[0].avatar, "aurora");
+  assert.equal(shared.progress.visitedPlots, undefined);
+  assert.equal(shared.progress.slots, 2);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
+    1,
+  );
+  const job = await call(
+    "/v1/claim",
+    key,
+    { plot: "2_2", plotLimit: 100 },
+    202,
+  );
+  assert.equal(
+    (await call("/internal/jobs/" + job.id + "/take", token, {})).plotLimit,
+    2,
+  );
+  const blocked = await call(
+    "/v1/claim",
+    other.apiKey,
+    { plot: "2_3", plotLimit: 2 },
+    202,
+  );
+  assert.equal(
+    (await call("/internal/jobs/" + blocked.id + "/take", token, {})).plotLimit,
+    1,
+  );
+});
+
+test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) => {
+  const { call, token } = setup(t);
+  const key = "mx_quest_" + "a".repeat(64),
+    second = "mx_quest_" + "b".repeat(64);
+  const hash = async (k) =>
+    Buffer.from(await crypto.subtle.digest("SHA-256", Buffer.from(k))).toString(
+      "hex",
+    );
+  const proof = { owner: 123, hash: await hash(key), issue: 5 };
+  await call("/internal/quest-key", key, proof, 401);
+  await call("/internal/quest-key", token, proof);
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ plots: [{ id: 123, key: "0_0" }] }),
+  );
+  const { progress } = await call("/v1/check-in", key, {});
+  assert.equal(progress.counts.pioneer, 1);
+  assert.equal(progress.gold, 0);
+  await call("/v1/submit", key, { plot: "1_2" }, 401);
+  await call("/internal/quest-key", token, {
+    ...proof,
+    issue: 6,
+    hash: await hash(second),
+  });
+  await call("/internal/quest-key", token, proof);
+  await call("/v1/check-in", key, {}, 401);
+  const repeat = await call("/v1/check-in", second, {});
+  assert.equal(repeat.recorded, false);
+  assert.equal(repeat.progress.counts.pioneer, 1);
+  assert.throws(
+    () =>
+      checkSubmission({
+        plot: "2_2",
+        action: "submit",
+        files: { "index.js": key },
+      }),
+    /credentials/,
+  );
+});

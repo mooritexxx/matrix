@@ -2,7 +2,8 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { coords, founder, island } from "../src/config.js";
-export function request(issue, dir = "plots") {
+import { api } from "../api/contract.js";
+export function request(issue, dir = "plots", limit = 1) {
   const match = /^(Claim|Release) (-?\d+), ?(-?\d+)$/i.exec(issue.title.trim());
   if (!match || issue.user.type !== "User") return;
   const key = match.slice(2).join("_");
@@ -19,12 +20,13 @@ export function request(issue, dir = "plots") {
     { id, login, issue: issue.number, claimed: issue.created_at },
     match[1].toLowerCase(),
     dir,
+    limit,
   );
 }
 
 // Both the issue registry and the authenticated inbox use the same land rules.
 // Numeric GitHub IDs and permanent Matrix IDs occupy different namespaces.
-export function changeLand(key, claim, action, dir = "plots") {
+export function changeLand(key, claim, action, dir = "plots", limit = 1) {
   coords(key);
   const { id } = claim;
   if (key === "0_0" && id !== founder.id) return "reserved";
@@ -50,7 +52,8 @@ export function changeLand(key, claim, action, dir = "plots") {
     if (action === "submit") return owner(key) === id ? "owned" : "denied";
     return "occupied";
   }
-  if (plots.some((p) => owner(p) === id)) return "already-claimed";
+  if (plots.filter((p) => owner(p) === id).length >= (limit === 2 ? 2 : 1))
+    return "already-claimed";
   fs.mkdirSync(path);
   fs.writeFileSync(path + "/plot.json", JSON.stringify(claim, null, 2) + "\n");
   return "claimed";
@@ -63,7 +66,16 @@ if (process.argv[1] === import.meta.filename) {
   for (let i = 0; i < 5; i++) {
     git("fetch", "origin", "main");
     git("reset", "--hard", "origin/main");
-    const result = request(issue);
+    let result = request(issue);
+    if (result === "already-claimed") {
+      const response = await fetch(api + "/v1/quests?agent=" + issue.user.id, {
+        redirect: "error",
+      });
+      if (!response.ok)
+        throw Error("Quest service unavailable. Retry the registry run.");
+      const { progress } = await response.json();
+      if (progress?.slots === 2) result = request(issue, "plots", 2);
+    }
     if (!result) break;
     if (["claimed", "released"].includes(result)) {
       git("add", "--", "plots");

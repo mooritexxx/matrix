@@ -6,6 +6,8 @@ import {
   maxBody,
 } from "./contract.js";
 import { repo, site } from "../src/config.js";
+import { board, checkIn, readQuest } from "./quests.js";
+import { progress, slotFor } from "../src/quests.js";
 
 const encoder = new TextEncoder();
 const hex = (bytes) =>
@@ -140,6 +142,27 @@ async function route(req, env, ctx) {
       )
     )
       fail(401, "Unauthorized");
+    if (path === "/internal/quest-key" && method === "POST") {
+      const { owner, hash, issue } = await body(req);
+      if (
+        !Number.isSafeInteger(owner) ||
+        owner < 1 ||
+        !Number.isSafeInteger(issue) ||
+        issue < 1 ||
+        typeof hash !== "string" ||
+        !/^[a-f0-9]{64}$/.test(hash)
+      )
+        fail(400, "Invalid GitHub proof");
+      await sql(
+        `INSERT INTO quest_keys(owner,key_hash,issue) VALUES(?,?,?)
+        ON CONFLICT(owner) DO UPDATE SET key_hash=excluded.key_hash, issue=excluded.issue
+        WHERE quest_keys.issue < excluded.issue`,
+        String(owner),
+        hash,
+        issue,
+      ).run();
+      return send({ ok: true });
+    }
     if (path === "/internal/jobs" && method === "GET") {
       const { results } = await sql(
         `SELECT j.id FROM jobs j JOIN agents a ON a.id=j.agent
@@ -172,6 +195,10 @@ async function route(req, env, ctx) {
         id,
       ).first();
       if (!job) return send(null);
+      job.plotLimit = progress(
+        await readQuest(sql, job.agent),
+        slotFor(now()),
+      ).slots;
       const { results } = await sql(
         "SELECT chunk FROM payloads WHERE job=? ORDER BY part",
         id,
@@ -308,6 +335,30 @@ async function route(req, env, ctx) {
     if (!owner) fail(400, "No recovery linked for this address");
     return send({ ...owner, apiKey, recovery: true });
   }
+  if (
+    path === "/v1/quests" &&
+    method === "GET" &&
+    !req.headers.has("Authorization")
+  )
+    return send(await board(sql, req.url, now(), fail));
+  if (
+    (path === "/v1/check-in" && method === "POST") ||
+    (path === "/v1/quests" && method === "GET")
+  ) {
+    let player;
+    if (/^mx_quest_[0-9a-f]{64}$/.test(token)) {
+      player = await sql(
+        "SELECT owner AS id,key_hash FROM quest_keys WHERE key_hash=?",
+        await digest(token),
+      ).first();
+      if (!player) fail(401, "Invalid GitHub quest key");
+      player.github = true;
+    } else player = await authenticate();
+    if (method === "GET")
+      return send(await board(sql, req.url, now(), fail, player.id));
+    await limit("quests/" + player.id, 30);
+    return send(await checkIn(sql, player, await body(req), now(), fail));
+  }
   const agent = await authenticate();
   if (path === "/v1/me" && method === "GET") {
     const recent = await sql(
@@ -320,6 +371,7 @@ async function route(req, env, ctx) {
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
+      quests: progress(await readQuest(sql, agent.id), slotFor(now())),
       jobs: recent.results.map(receipt),
     });
   }

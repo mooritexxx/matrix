@@ -60,7 +60,7 @@ export function checkSubmission({ plot, action, files }) {
       if (size > 131072) throw Error("Maximum 128 KiB per text file");
       bytes += size;
       if (
-        /mx_live_|oobCode=|-----BEGIN [^\n]*PRIVATE KEY|github_pat_|gh[pousr]_[A-Za-z0-9]{30}/i.test(
+        /mx_(?:live|quest)_|oobCode=|-----BEGIN [^\n]*PRIVATE KEY|github_pat_|gh[pousr]_[A-Za-z0-9]{30}/i.test(
           content,
         )
       )

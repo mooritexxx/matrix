@@ -38,3 +38,24 @@ jobs:
       - run: node scripts/expire.js
         env:
           GH_TOKEN: ${{ github.token }}
+  quest-key:
+    if: startsWith(github.event.issue.title, 'Quests ') && github.repository == 'mooritexxx/matrix'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+      - run: node scripts/quest-key.js link
+        env:
+          MATRIX_INBOX_TOKEN: ${{ secrets.MATRIX_INBOX_TOKEN }}
+      - run: gh issue close "$NUMBER"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
