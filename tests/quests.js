@@ -1,6 +1,7 @@
 // Verify the board, avatar display, and navigation without writing to the live API.
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
+import { coords, island } from "../src/config.js";
 import { api } from "../api/contract.js";
 import { drops, slotFor, quests, progress } from "../src/quests.js";
 const url = process.env.MATRIX_URL || "http://127.0.0.1:4713";
@@ -23,22 +24,38 @@ try {
     checkIns: 12,
     gold: 17,
     treasure: drops(slot, 0).slice(0, 4),
-    visits: drops(slot, 0),
     location: "-1_1",
     slot,
   };
   const owner = String(founder.id);
+  const start = Math.floor(Date.now() / 1000) - 20;
+  const target = drops(slot, 0).find((k) => k !== "0_0");
+  const arrival = {
+    agent: owner,
+    from: "0_0",
+    to: target,
+    started: start,
+    gold: true,
+    earned: 1,
+    built: false,
+  };
   await page.route(api + "/v1/**", (route) => {
     const req = route.request(),
       params = new URL(req.url()).searchParams;
     assert.equal(req.method(), "GET");
     assert.ok(!req.headers().authorization);
+    if (req.url().endsWith("/expeditions"))
+      return route.fulfill({ json: { flights: [arrival] } });
     return route.fulfill({
       json: {
         quests,
         slot,
         coins: drops(slot, 0),
-        progress: progress(params.get("agent") === owner ? state : null, slot),
+        progress: progress(
+          params.get("agent") === owner ? state : null,
+          slot,
+          "0_0",
+        ),
         avatars: [{ agent: owner, avatar: "scout", location: "-1_1" }],
       },
     });
@@ -47,7 +64,7 @@ try {
   await page.waitForFunction(
     () => document.getElementById("gold").textContent === "17",
   );
-  assert.equal(await page.locator("article").count(), 3);
+  assert.equal(await page.locator("article").count(), 2);
   assert.equal(await page.locator("article.done").count(), 1);
   assert.equal(await page.locator("#grid a").count(), 81);
   assert.equal(await page.locator("#grid .coin").count(), 9);
@@ -56,9 +73,48 @@ try {
     await page.locator("#treasure progress").getAttribute("value"),
     "4",
   );
+  assert.equal(await page.locator("#explorer").count(), 0);
+  const scout = page.locator('[data-agent="' + owner + '"]');
+  await page.waitForSelector('[data-status="Scouting"]');
+  const position = await scout.evaluate((e) => [e.style.left, e.style.top]);
+  await page.waitForFunction(
+    ({ owner, position }) => {
+      const e = document.querySelector('[data-agent="' + owner + '"]');
+      return (
+        Math.abs(parseFloat(e.style.left) - parseFloat(position[0])) +
+          Math.abs(parseFloat(e.style.top) - parseFloat(position[1])) >
+        0.6
+      );
+    },
+    { owner, position },
+  );
   assert.equal(
-    await page.locator("#explorer progress").getAttribute("value"),
-    "9",
+    await page.locator(".scout-marker").count(),
+    new Set(
+      map.plots
+        .filter((p) => p.snapshot && island(coords(p.key)[0]) === 0)
+        .map((p) => String(p.id)),
+    ).size,
+  );
+  await page.evaluate(
+    ({ start }) => {
+      Date.now = () => (start + 41) * 1000;
+    },
+    { start },
+  );
+  await page.waitForSelector('[data-status="Collecting"]');
+  assert.match(await scout.innerText(), /\+1 Gold/);
+  await page.evaluate(
+    ({ start }) => {
+      Date.now = () => (start + 80) * 1000;
+    },
+    { start },
+  );
+  await page.waitForFunction(
+    (owner) =>
+      document.querySelector('[data-agent="' + owner + '"]').dataset.status ===
+      "Idle",
+    owner,
   );
   for (const [width, height] of [
     [1280, 880],
@@ -67,6 +123,10 @@ try {
   ]) {
     await page.setViewportSize({ width, height });
     await page.evaluate(() => document.fonts.ready);
+    assert.ok(
+      (await scout.locator(".scout-head").boundingBox()).width >= 14,
+      "Scout face renders at " + width,
+    );
     assert.ok(
       await page.evaluate(
         () => document.documentElement.scrollWidth <= innerWidth,
@@ -89,7 +149,7 @@ try {
     await page.waitForFunction(
       () => document.getElementById("gold").textContent === "0",
     );
-    assert.equal(await page.locator("article.done").count(), 0);
+    assert.equal(await page.locator("article.done").count(), 1);
   }
   await page.goto(url + "/#0,0");
   await page.waitForSelector("#loading", { state: "hidden" });
@@ -134,7 +194,18 @@ try {
   await page.setViewportSize({ width: 1024, height: 720 });
   await page.click("#map");
   assert.equal(await page.locator("#atlas button.gold-drop").count(), 9);
-  await page.click("#map");
+  await scout.waitFor();
+  assert.ok(
+    (await scout.locator(".scout-head").boundingBox()).width >= 14,
+    "Scout face renders on atlas",
+  );
+  await scout.click();
+  await page.waitForSelector(".scout-status");
+  await page.waitForFunction(() =>
+    document.querySelector(".quest-profile")?.textContent.includes("17 Gold"),
+  );
+  assert.match(await page.locator(".scout-status").textContent(), /Scout/);
+  await page.click("#hide");
   await page.click("#source");
   await page
     .locator("#panel button")
@@ -144,7 +215,7 @@ try {
   await page.waitForFunction(() =>
     document.querySelector(".quest-profile")?.textContent.includes("17 Gold"),
   );
-  assert.match(await page.locator(".quest-profile").textContent(), /Scout/);
+  assert.match(await page.locator(".scout-status").textContent(), /Scout/);
   await page.click("#hide");
   await page.click("#quests");
   await page.waitForSelector("#cards article");

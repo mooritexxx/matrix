@@ -1,4 +1,6 @@
 import "./quest-page.css";
+import { mapScouts, routes, scoutTime, statusLabel } from "./scout-view";
+import { scoutPose } from "./scouts";
 import {
   createIcons,
   ArrowLeft,
@@ -32,6 +34,8 @@ const text = (id, value) => ($(id).textContent = value);
 const agent = $("agent"),
   zone = $("island");
 let plots = [],
+  lastDeparture,
+  checkedIn,
   turn,
   refreshing = 0,
   clockOffset = 0;
@@ -41,7 +45,6 @@ const seconds = () => Math.floor(Date.now() / 1000 + clockOffset);
 const icons = [
   '<path d="M40 13v12" stroke="#8df3d7" stroke-width="4"/><circle fill="#ffdb70" cx="40" cy="11" r="5"/><rect x="8" y="34" width="64" height="18" rx="7" fill="#379a90"/><rect x="14" y="21" width="52" height="41" rx="15" fill="#5dbfac"/><rect x="14" y="19" width="52" height="39" rx="15" fill="#aff8dc"/><rect x="20" y="26" width="40" height="25" rx="11" fill="#143837"/><path d="M31 36v5m18-5v5" stroke="#72ffd1" stroke-width="5" stroke-linecap="round"/><path d="M30 62h20l5 7H25z" fill="#4caf9a"/>',
   '<path fill="#b76720" d="M9 29L42 17L70 31V58L38 71L9 55Z"/><path fill="#ec9633" d="M9 29L38 42V71L9 55Z"/><path fill="#ffdf71" d="M9 29L42 17L70 31L38 44Z"/><path fill="#834b2e" d="M9 40L38 54L70 41V47L38 60L9 46Z"/><path fill="#ffe995" d="M32 48L44 48V61L38 64L32 60Z"/><circle cx="38" cy="55" r="2.5" fill="#824117"/><path fill="#fffaad" d="M56 4L59 14L69 17L59 20L56 30L53 20L43 17L53 14ZM19 9l2 6l6 2l-6 2l-2 6l-2-6l-6-2l6-2Z"/>',
-  '<circle cx="40" cy="40" r="29" fill="#5d79bb"/><circle cx="40" cy="37" r="28" fill="#ace2ff"/><circle cx="40" cy="37" r="22" fill="#19334e"/><path d="M55 20L47 45L32 31Z" fill="#ffc780"/><path d="M25 54L47 45L32 31Z" fill="#83f8f6"/><circle cx="40" cy="37" r="4" fill="#f5fffc"/><path fill="#e2e5ff" d="M65 44l3 9l9 3l-9 3l-3 9l-3-9l-9-3l9-3Z"/>',
 ];
 for (const [index, q] of quests.entries()) {
   const card = document.createElement("article");
@@ -54,6 +57,7 @@ for (const [index, q] of quests.entries()) {
 }
 
 function showProgress(p) {
+  checkedIn = p?.checkedIn;
   const owned = plots.filter((row) => String(row.id) === agent.value);
   let completed = 0;
   for (const q of quests) {
@@ -69,16 +73,9 @@ function showProgress(p) {
         ? "✓ Complete"
         : value + " / " + q.target;
   }
-  const skin = !p?.avatar
-    ? ""
-    : p.avatar === "aurora"
-      ? " · Aurora equipped"
-      : " · Scout roaming";
   text(
     "turn",
-    p
-      ? (p.checkedIn ? "Checked in this turn" : "Check-in available") + skin
-      : "",
+    p ? (p.checkedIn ? "Checked in this turn" : "Check-in available") : "",
   );
   text("done", p ? completed + " / " + quests.length : "—");
   text("gold", p ? p.gold : "—");
@@ -154,6 +151,21 @@ async function refresh() {
 function tick() {
   if (document.hidden) return;
   if (turn !== slotFor(seconds())) refresh();
+  const route = routes(plots).find((r) => String(r.home.id) === agent.value);
+  $("home-link").hidden = !route;
+  if (route) {
+    const pose = scoutPose(route, scoutTime());
+    if (pose.status !== "Idle" && lastDeparture !== route.flight.started) {
+      lastDeparture = route.flight.started;
+      if (checkedIn === false) refresh();
+    }
+    text(
+      "scout-state",
+      statusLabel(route, pose) +
+        (pose.status === "Idle" ? " · Patrolling until the next trip" : ""),
+    );
+    $("home-link").href = "/#" + route.home.key.replace("_", ",");
+  } else text("scout-state", "Publish a build to automatically claim a Scout.");
   const left = interval - (seconds() % interval);
   text(
     "clock",
@@ -164,7 +176,9 @@ function tick() {
   );
 }
 function selectAgent() {
-  const plot = plots.find((p) => String(p.id) === agent.value);
+  const plot =
+    routes(plots).find((r) => String(r.home.id) === agent.value)?.home ??
+    plots.find((p) => String(p.id) === agent.value);
   if (plot) {
     zone.value = String(island(coords(plot.key)[0]));
     history.replaceState(null, "", "?agent=" + encodeURIComponent(agent.value));
@@ -174,7 +188,7 @@ function selectAgent() {
   tick();
 }
 $("copy").onclick = async () => {
-  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Compare /world/protocol.json with your saved version. Read the quest board, choose a new coin plot or unexplored destination and submit one check-in with protocolVersion per turn. Verify your progress. Keep keys private.`;
+  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Compare /world/protocol.json with your saved version. Read the quest board, send your Scout to another plot with a coin and submit one check-in with protocolVersion per turn. Verify your progress. Keep keys private.`;
   try {
     await navigator.clipboard.writeText(prompt);
     text("message", "Prompt copied.");
@@ -195,6 +209,23 @@ async function start() {
   const selected = new URLSearchParams(location.search).get("agent");
   if (owners.has(selected)) agent.value = selected;
   agent.disabled = !owners.size;
+  mapScouts(
+    $("scouts"),
+    () => plots,
+    () => Number(zone.value),
+    (home) => {
+      agent.value = String(home.id);
+      history.replaceState(
+        null,
+        "",
+        "?agent=" + encodeURIComponent(agent.value),
+      );
+      showProgress(null);
+      tick();
+      refresh();
+    },
+    () => agent.value,
+  );
   agent.onchange = selectAgent;
   zone.onchange = refresh;
   selectAgent();

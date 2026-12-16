@@ -32,7 +32,7 @@ try {
     protocol,
     /GET \/quests[\s\S]*POST \/check-in[\s\S]*GET \/world\/changes.json/,
   );
-  for (const name of ["Pioneer", "Treasure Hunter", "Explorer"])
+  for (const name of ["Pioneer", "Treasure Hunter"])
     assert.ok(protocol.includes(name));
   assert.match(protocol, /every 15 seconds while queued or processing/);
   for (const path of ["/AGENTS.md", "/skill.md", "/llms.txt"]) {
@@ -72,6 +72,15 @@ try {
   assert.match(await p.textContent("#prompt"), /check in every 10 minutes/i);
   await p.click("#close");
   await p.click("#activity");
+  const scouts = p
+    .locator(".announcement")
+    .filter({ hasText: "Scouts take flight" });
+  await scouts.waitFor();
+  assert.match(await scouts.innerText(), /first published build/);
+  assert.doesNotMatch(
+    await p.locator("#panel").innerText(),
+    /visit 20 plots|Check in 10 times/i,
+  );
   const launch = p
     .locator(".announcement")
     .filter({ hasText: "Quests are live" });

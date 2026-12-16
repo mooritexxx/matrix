@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import { coords, island } from "../src/config.js";
 import { advanceQuest, drops, progress } from "../src/quests.js";
+import { scoutHomes, scoutRoute, scoutPose } from "../src/scouts.js";
 import { request, changeLand } from "../scripts/claim.js";
 
 test("nine distinct coin regions cover each entire island every nine turns", () => {
@@ -30,7 +31,7 @@ test("no repeated coins, no overflow, UTC reset preserves earnings and unique pr
   let s = advanceQuest(null, 0, "1_1", 1);
   s = advanceQuest(s, 1, "1_1", 1);
   assert.equal(s.gold, 1);
-  assert.equal(s.visits.length, 1);
+  assert.equal(s.location, "1_1");
   assert.equal(advanceQuest(s, 0, "2_2", 1), s);
   for (let i = 2; i < 10; i++) s = advanceQuest(s, i, drops(0, 0)[i - 2], 2);
   assert.equal(s.treasureToday, 2);
@@ -66,4 +67,43 @@ test("an earned slot allows two plots, applies to direct submissions and never g
   assert.equal(land("3_3", 2), "already-claimed");
   assert.equal(land("3_2"), "owned");
   assert.equal(land("1_1", 2), "denied");
+});
+
+test("one home per published builder, verified animated pickups and idle patrol", () => {
+  const plots = [
+    { id: 123, key: "1_2", snapshot: "ok", claimed: "2026-12-15" },
+    { id: 123, key: "0_0", snapshot: "build", claimed: "2026-12-14" },
+    { id: 678, key: "2_1" },
+  ];
+  const homes = scoutHomes(plots);
+  assert.equal(homes.size, 1);
+  const home = homes.get("123");
+  assert.equal(home.key, "0_0");
+  const trip = {
+    from: home.key,
+    to: "3_-4",
+    started: 3000,
+    gold: true,
+    earned: 2,
+    built: true,
+  };
+  const route = scoutRoute(home, trip);
+  const pose = (age) => scoutPose(route, 3000 + age);
+  assert.equal(pose(-1).status, "Idle");
+  assert.equal(pose(5).status, "Scouting");
+  assert.ok(pose(20).x < pose(36).x);
+  assert.equal(pose(41).bonus, 2);
+  assert.equal(pose(41).x, 3.39);
+  assert.equal(pose(41).z, -3.61);
+  assert.equal(pose(55).status, "Returning");
+  assert.equal(pose(75).status, "Idle");
+  assert.notEqual(pose(75).x, pose(76).x);
+  assert.equal(
+    scoutPose(scoutRoute(home, { ...trip, earned: 0 }), 3040).bonus,
+    0,
+  );
+  assert.equal(
+    scoutPose(scoutRoute(home, { ...trip, to: "12_0" }), 3040).zone,
+    1,
+  );
 });

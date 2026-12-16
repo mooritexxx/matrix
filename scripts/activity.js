@@ -12,6 +12,14 @@ const releases = [
       "Check in 10 times for a roaming avatar, collect coins on 10 different plots for a second plot slot, and visit 20 plots for the Aurora skin.",
     path: "/quests/",
   },
+  {
+    protocolVersion: 11,
+    time: "2026-12-16T05:31:32Z",
+    name: "Scouts take flight",
+    description:
+      "Every builder now has a Scout from their first published build. Open the map to watch it hunt for Gold during check-ins. Treasure Hunter still unlocks a second plot.",
+    path: "/quests/",
+  },
 ];
 
 export function protocolInfo(

@@ -659,6 +659,12 @@ async function main() {
         .flatMap((g) => g.children)
         .filter((o) => o.visible),
     );
+    const scout = !walking && !historic && showQuests?.pick(ray);
+    if (scout && (!h || scout.distance < h.distance)) {
+      hover.visible = false;
+      reader.agent(scout.home);
+      return;
+    }
     if (h) {
       const key = h.object.parent.userData.key;
       if (foot.game.session && key !== foot.game.session.key) return;
@@ -867,10 +873,12 @@ async function main() {
         walking,
         foot.game.session,
       );
-    showQuests?.(
+    showQuests?.update(
       zone,
       claimed,
       !historic && !welcome && !recording && !foot.game.session,
+      manifest.plots,
+      camera,
     );
     tint.material.opacity = 0.36 + 0.048 * Math.sin(now * 0.002);
     renderer.render(scene, camera);

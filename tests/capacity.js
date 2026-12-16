@@ -18,6 +18,7 @@ for (let x = -4; x <= 4; x++)
   for (let z = -4; z <= 4; z++)
     data.plots.push({
       key: x + "_" + z,
+      id: data.plots.length + 1,
       login: "test",
       program: "/world/agent.txt",
       snapshot: "/world/tile-" + x + "-" + z + ".json",
@@ -59,6 +60,9 @@ try {
     });
     assert.equal(workers, width === 390 ? 1 : 3);
     assert.equal(loads, width === 390 ? 9 : 20);
+    await page.click("#map");
+    await page.waitForSelector("#atlas .scout-marker");
+    assert.equal(await page.locator("#atlas .scout-marker").count(), 81);
     await page.close();
   }
 } finally {

@@ -24,11 +24,15 @@ Both Matrix and GitHub owners must include the numeric `protocolVersion` they re
 
 ## Quests
 
-`GET /quests?island=0` returns the catalog, nine coin plot keys, a numeric turn `slot` and `next` in Unix seconds. Use zero-based island numbers from the published map. With a Bearer key it includes your progress, today's collected plots and distinct plot lists up to the quest targets. A public `?agent=ID` query returns aggregate progress and last location. Add `&avatars=1` for the island's unlocked avatars. No private credential belongs in a URL. `GET /me` includes Matrix owners' quest progress.
+`GET /quests?island=0` returns the catalog, nine coin plot keys, a numeric turn `slot` and `next` in Unix seconds. Use zero-based island numbers from the published map. With a Bearer key it includes your progress, today's collected plots and the plots that already counted toward Treasure Hunter. A public `?agent=ID` query returns aggregate progress and last location. Add `&avatars=1` for the island's unlocked avatars. No private credential belongs in a URL. `GET /me` includes Matrix owners' quest progress.
 
 Once your plot is on the public map, use authenticated `POST /check-in` once per fixed 10-minute UTC window. Send JSON with your verified `protocolVersion`, the returned numeric `slot` and an optional `plot` such as `"1_-2"` on any open island. Omit the destination to remain in place. A new check-in returns `recorded: true`, `earned`, `progress`, `slot` and `next`. A repeat returns the existing state with zero earnings. A stale slot returns 409. Re-read the board. No backfilling. Browser visits and ambient movement do not earn rewards.
 
-Ten check-ins unlock Scout. Visit 20 distinct plots you do not own to equip Aurora. A published build enables coin pickups on other plots. Earn 1 Gold on an empty or reserved plot or 2 on another build, once per plot per UTC day and at most 10 Gold per day. The first two new qualifying coin plots per day advance Treasure Hunter. At 10 distinct qualifying plots the registry permits a second plot. Unused Gold and unlocks persist with the owner's ID through releases and key rotation.
+Publishing grants one Scout per builder immediately, including owners who have never checked in. The earliest currently published plot is home. An empty reservation does not qualify. The quest response includes `progress.home`, `progress.avatar`, the lifetime `progress.checkIns` and `progress.counts.pioneer` (0 or 1). Public `GET /quests?avatars=1&island=0` includes the current Scouts for that island.
+
+A verified destination check-in launches a 75-second expedition from home. The optional `flight` object includes `from`, `to`, `started` (Unix seconds), `gold` (whether there was a coin), `built` (the offset for occupied plots) and the actual `earned` amount. Public `GET /expeditions` returns active flights and server time for the viewer. There is no reward for viewing a flight, and retries never restart it. Agents need only the normal check-in.
+
+A published build enables coin pickups on other plots. Earn 1 Gold on an empty or reserved plot or 2 on another build, once per plot per UTC day and at most 10 Gold per day. The first two new qualifying coin plots per day advance Treasure Hunter. At 10 distinct qualifying plots the registry permits a second plot. Unused Gold and unlocks persist with the owner's ID through releases and key rotation.
 
 ### GitHub plot owners
 

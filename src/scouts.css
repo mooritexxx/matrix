@@ -1,0 +1,145 @@
+.scout-map {
+  position: relative;
+  isolation: isolate;
+}
+.scout-layer {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  container-type: inline-size;
+}
+.scout-layer .scout-marker {
+  pointer-events: auto;
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transform: translate(-50%, -50%);
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  width: clamp(19px, 6cqw, 32px);
+  height: clamp(19px, 6cqw, 32px);
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  cursor: pointer;
+  --glow: #b1f6dc;
+}
+.scout-marker[data-status="Scouting"] {
+  --glow: #67ff9e;
+}
+.scout-marker[data-status="Collecting"] {
+  --glow: #ffdc63;
+}
+.scout-marker[data-status="Exploring"],
+.scout-marker[data-status="Returning"] {
+  --glow: #8cd8ff;
+}
+.scout-marker:not([data-status="Idle"]) .scout-head {
+  box-shadow:
+    0 0 0 2px #102926,
+    0 2px 11px 4px var(--glow);
+}
+.scout-head {
+  position: relative;
+  display: block;
+  width: 80%;
+  height: 63%;
+  border-radius: 35%;
+  background: var(--glow);
+  box-shadow:
+    0 0 0 1.4px #102926,
+    0 3px 3px #092c2b77;
+}
+.scout-head::before {
+  content: "";
+  position: absolute;
+  left: 42%;
+  top: -36%;
+  height: 28%;
+  width: 19%;
+  background: #ffdc63;
+  border-radius: 100%;
+  box-shadow: 0 0 0 1px #102926;
+}
+.scout-head::after {
+  content: "";
+  position: absolute;
+  left: 26%;
+  top: 105%;
+  width: 48%;
+  height: 20%;
+  border-radius: 0 0 6px 6px;
+  background: var(--glow);
+  box-shadow: 0 1px 0 1px #102926;
+}
+.scout-head i {
+  position: absolute;
+  inset: 17% 12%;
+  background: #102b30;
+  border-radius: 40%;
+}
+.scout-head i::before,
+.scout-head i::after {
+  content: "";
+  position: absolute;
+  top: 25%;
+  height: 50%;
+  width: 15%;
+  left: 23%;
+  border-radius: 50%;
+  background: var(--glow);
+}
+.scout-head i::after {
+  left: auto;
+  right: 23%;
+}
+.scout-marker.tracking {
+  outline: 1.5px solid #ffdf76;
+  border-radius: 50%;
+  outline-offset: 1px;
+}
+.scout-marker:hover,
+.scout-marker:focus-visible,
+.scout-marker[data-status="Collecting"] {
+  z-index: 3;
+}
+.scout-tip {
+  display: none;
+  position: absolute;
+  bottom: 110%;
+  background: #061918f5;
+  color: white;
+  border-radius: 9px;
+  padding: 7px 10px;
+  font:
+    600 12px/1.4 "Inter Variable",
+    sans-serif;
+  width: max-content;
+  max-width: min(70cqw, 260px);
+  pointer-events: none;
+  overflow-wrap: anywhere;
+}
+.scout-marker.at-left .scout-tip {
+  left: 0;
+}
+.scout-marker.at-right .scout-tip {
+  right: 0;
+}
+.scout-marker.at-top .scout-tip {
+  bottom: auto;
+  top: 110%;
+}
+.scout-marker:hover .scout-tip,
+.scout-marker:focus-visible .scout-tip,
+.scout-marker[data-status="Collecting"] .scout-tip {
+  display: block;
+}
+.scout-marker[data-status="Collecting"] .scout-tip {
+  color: #ffdf63;
+}
+.scout-marker:focus-visible {
+  outline: 2px solid white;
+}

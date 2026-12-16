@@ -158,7 +158,7 @@ select {
 }
 #turn {
   font-size: 14px;
-  margin: 18px 0 0;
+  margin: 0;
   color: #91dfc5;
 }
 #cards {
@@ -194,8 +194,28 @@ article svg {
 #treasure {
   --color: #ffcf5c;
 }
-#explorer {
-  --color: #9cbaff;
+.scout-info {
+  margin-top: 14px;
+  padding: 22px 24px;
+  border-radius: 20px;
+  border: 1px solid var(--edge);
+  background: linear-gradient(115deg, #162f3a, #122c2b);
+}
+.scout-info .row {
+  flex-wrap: wrap;
+}
+.scout-info a {
+  display: inline-block;
+  margin-top: 7px;
+  font-size: 13px;
+  color: #9ad9ff;
+}
+.scout-info a[hidden] {
+  display: none;
+}
+.scout-info p {
+  font-size: 14px;
+  margin: 10px 0 0;
 }
 article p,
 .board p,

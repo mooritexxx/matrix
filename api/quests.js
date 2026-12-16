@@ -1,4 +1,11 @@
 import { coords, island, site } from "../src/config.js";
+import {
+  scoutHomes,
+  activeFlight,
+  scoutRoute,
+  scoutPose,
+  flightSeconds,
+} from "../src/scouts.js";
 import { agentPattern } from "./contract.js";
 import {
   advanceQuest,
@@ -47,6 +54,30 @@ export async function readQuest(sql, id) {
   return row ? JSON.parse(row.state) : null;
 }
 
+export async function ownerProgress(sql, id, seconds, fail) {
+  const state = await readQuest(sql, id);
+  // Key recovery and job receipts must remain available during a site outage.
+  const world = await worldFile("map.json", fail).catch(() => null);
+  const home = world
+    ? scoutHomes(world.plots).get(String(id))?.key
+    : state?.flight?.from;
+  return progress(state, slotFor(seconds), home);
+}
+
+// Only active, server-authored flight data is public. Idle positions come from
+// the published registry, including owners who have never made a quest request.
+export async function expeditions(sql, seconds) {
+  const { results } = await sql(
+    "SELECT agent,json_extract(state,'$.flight') AS flight FROM quest_progress WHERE slot>=? AND json_type(state,'$.flight')='object'",
+    slotFor(seconds - flightSeconds),
+  ).all();
+  const flights = results.flatMap(({ agent, flight }) => {
+    const trip = activeFlight(JSON.parse(flight), seconds);
+    return trip ? [{ agent, ...trip }] : [];
+  });
+  return { serverTime: seconds, flights };
+}
+
 export async function board(sql, url, seconds, fail, owner) {
   const params = new URL(url).searchParams;
   const zone = Number(params.get("island") ?? "0");
@@ -56,8 +87,11 @@ export async function board(sql, url, seconds, fail, owner) {
   if (id !== null && !agentPattern.test(id) && !/^[1-9]\d{0,15}$/.test(id))
     fail(400, "Invalid public agent ID");
   const slot = slotFor(seconds);
+  const world =
+    id || params.has("avatars") ? await worldFile("map.json", fail) : null;
+  const homes = scoutHomes(world?.plots ?? []);
   const data = {
-    ...(await currentProtocol(fail)),
+    ...(world ? instructions(world) : await currentProtocol(fail)),
     quests,
     dailyGold,
     dailyTreasure,
@@ -67,21 +101,34 @@ export async function board(sql, url, seconds, fail, owner) {
     island: zone,
     coins: drops(slot, zone),
   };
-  if (id) data.progress = progress(await readQuest(sql, id), slot);
+  if (id)
+    data.progress = progress(
+      await readQuest(sql, id),
+      slot,
+      homes.get(String(id))?.key,
+    );
   if (id && !owner) {
-    delete data.progress.visitedPlots;
     delete data.progress.treasurePlots;
     delete data.progress.collectedToday;
   }
   if (params.has("avatars")) {
-    const { results } = await sql(
-      "SELECT agent,state FROM quest_progress WHERE zone=? ORDER BY slot DESC LIMIT 162",
-      zone,
-    ).all();
-    data.avatars = results.flatMap(({ agent, state }) => {
-      const { avatar, location } = progress(JSON.parse(state), slot);
-      return avatar && location ? [{ agent, avatar, location }] : [];
-    });
+    const { flights } = await expeditions(sql, seconds);
+    const active = new Map(flights.map((f) => [f.agent, f]));
+    data.avatars = [];
+    for (const [agent, home] of homes) {
+      const flight =
+        active.get(agent)?.from === home.key ? active.get(agent) : null;
+      const pose = scoutPose(scoutRoute(home, flight), seconds);
+      if (pose.zone === zone)
+        data.avatars.push({
+          agent,
+          avatar: "scout",
+          home: home.key,
+          location: flight?.to ?? home.key,
+          status: pose.status,
+          flight,
+        });
+    }
   }
   return data;
 }
@@ -110,6 +157,7 @@ export async function checkIn(sql, agent, data, seconds, fail) {
       `Read ${protocol.protocolUrl} without credentials, then retry with protocolVersion ${protocol.protocolVersion}. No turn was spent.`,
       { code: "protocol_update_required", ...protocol },
     );
+  const home = scoutHomes(world.plots).get(id)?.key;
   const old = await readQuest(sql, id);
   function result(state, recorded) {
     return {
@@ -118,7 +166,11 @@ export async function checkIn(sql, agent, data, seconds, fail) {
       slot,
       next: (slot + 1) * interval,
       earned: recorded ? state.gold - (old?.gold ?? 0) : 0,
-      progress: progress(state, slot),
+      progress: progress(state, slot, home),
+      flight:
+        home && state.flight?.from === home
+          ? activeFlight(state.flight, seconds)
+          : null,
     };
   }
   if (old?.slot >= slot) return result(old, false);
@@ -127,15 +179,28 @@ export async function checkIn(sql, agent, data, seconds, fail) {
     fail(403, "Wait for your plot to appear on the public map.");
   if (zone >= (world.islands ?? 1) || owned.some((p) => p.key === plot))
     fail(400, "Visit a plot on an open island that you do not own.");
-  const pickup =
-    plot && owned.some((p) => p.snapshot) && drops(slot, zone).includes(plot);
+  const pickup = plot && home && drops(slot, zone).includes(plot);
   const value = pickup
     ? world.plots.some((p) => p.key === plot && p.snapshot)
       ? 2
       : 1
     : 0;
   const state = advanceQuest(old, slot, plot, value);
-  state.location ??= owned[0].key;
+  state.location ??= home ?? owned[0].key;
+  // Persist a single departure with the reward in the same compare-and-swap.
+  // Retries can never restart the flight or manufacture a pickup.
+  const earned = state.gold - (old?.gold ?? 0);
+  state.flight =
+    home && plot
+      ? {
+          from: home,
+          to: plot,
+          started: seconds,
+          earned,
+          gold: !!pickup,
+          built: world.plots.some((p) => p.key === plot),
+        }
+      : null;
   zone = island(coords(state.location)[0]);
   // Compare-and-swap prevents overlapping arrivals from replacing a turn or
   // losing an earlier turn. Check the credential again at the point of write.

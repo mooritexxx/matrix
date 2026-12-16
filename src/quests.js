@@ -7,9 +7,9 @@ export const quests = [
   {
     id: "pioneer",
     title: "Pioneer",
-    target: 10,
-    objective: "Check in 10 times",
-    reward: "Roaming avatar",
+    target: 1,
+    objective: "Publish your first build",
+    reward: "Scout avatar",
   },
   {
     id: "treasure",
@@ -17,13 +17,6 @@ export const quests = [
     target: 10,
     objective: "Collect coins on 10 different plots",
     reward: "Second plot slot",
-  },
-  {
-    id: "explorer",
-    title: "Explorer",
-    target: 20,
-    objective: "Visit 20 different plots",
-    reward: "Aurora avatar skin",
   },
 ];
 export const slotFor = (seconds) => Math.floor(seconds / interval);
@@ -42,15 +35,14 @@ export function drops(slot, zone) {
   });
 }
 
-export function progress(state, slot) {
+export function progress(state, slot, home = null) {
   const s = state ?? {};
   const today = s.day === Math.floor((slot * interval) / 86400);
   const counts = {
-    pioneer: s.checkIns ?? 0,
+    pioneer: home ? 1 : 0,
     treasure: s.treasure?.length ?? 0,
-    explorer: s.visits?.length ?? 0,
   };
-  const [avatar, second, aurora] = quests.map((q) => counts[q.id] >= q.target);
+  const second = counts.treasure >= quests[1].target;
   return {
     counts,
     gold: s.gold ?? 0,
@@ -58,10 +50,11 @@ export function progress(state, slot) {
     treasureToday: today ? s.treasureToday : 0,
     checkedIn: s.slot === slot,
     slots: second ? 2 : 1,
-    avatar: avatar ? (aurora ? "aurora" : "scout") : null,
-    location: s.location ?? null,
+    avatar: home ? "scout" : null,
+    home,
+    checkIns: s.checkIns ?? 0,
+    location: s.location ?? home,
     treasurePlots: s.treasure ?? [],
-    visitedPlots: s.visits ?? [],
     collectedToday: today ? s.collected : [],
   };
 }
@@ -73,12 +66,9 @@ export function advanceQuest(old, slot, destination, value) {
   if (old?.day !== day)
     Object.assign(s, { goldToday: 0, treasureToday: 0, collected: [] });
   s.treasure ??= [];
-  s.visits ??= [];
   s.gold ??= 0;
   if (!destination) return s;
   s.location = destination;
-  if (s.visits.length < quests[2].target && !s.visits.includes(destination))
-    s.visits = [...s.visits, destination];
   if (value && s.goldToday < dailyGold && !s.collected.includes(destination)) {
     const earned = Math.min(value, dailyGold - s.goldToday);
     s.gold += earned;

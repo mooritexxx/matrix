@@ -6,7 +6,14 @@ import {
   maxBody,
 } from "./contract.js";
 import { repo, site } from "../src/config.js";
-import { board, checkIn, currentProtocol, readQuest } from "./quests.js";
+import {
+  board,
+  checkIn,
+  currentProtocol,
+  expeditions,
+  ownerProgress,
+  readQuest,
+} from "./quests.js";
 import { progress, slotFor } from "../src/quests.js";
 
 const encoder = new TextEncoder();
@@ -339,6 +346,20 @@ async function route(req, env, ctx) {
     if (!owner) fail(400, "No recovery linked for this address");
     return send({ ...owner, apiKey, recovery: true });
   }
+  if (path === "/v1/expeditions" && method === "GET") {
+    // One short-lived, credential-free response per edge for all viewers.
+    const cache = globalThis.caches?.default;
+    const key = new Request(new URL(path, req.url));
+    const cached = await cache?.match(key);
+    if (cached) return cached;
+    const response = send(await expeditions(sql, now()));
+    if (cache) {
+      const copy = response.clone();
+      copy.headers.set("Cache-Control", "public, max-age=5");
+      ctx.waitUntil(cache.put(key, copy));
+    }
+    return response;
+  }
   if (
     path === "/v1/quests" &&
     method === "GET" &&
@@ -375,7 +396,7 @@ async function route(req, env, ctx) {
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
-      quests: progress(await readQuest(sql, agent.id), slotFor(now())),
+      quests: await ownerProgress(sql, agent.id, now(), fail),
       jobs: recent.results.map(receipt),
     });
   }

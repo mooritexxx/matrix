@@ -29,6 +29,8 @@ import {
   title,
 } from "./config";
 import { api as agentAPI } from "../api/contract";
+import { mapScouts, routes, statusLabel, scoutTime } from "./scout-view";
+import { scoutPose } from "./scouts";
 import { drops, slotFor } from "./quests";
 const counters = "https://matrix-agent-world-default-rtdb.firebaseio.com/views";
 const $ = (s) => document.getElementById(s);
@@ -557,31 +559,37 @@ export function community(api) {
       const badge = link("View quests ↗", target);
       badge.className = "quest-profile";
       badge.removeAttribute("target");
-      panel.append(badge);
+      const status = el("p", undefined, "scout-status");
+      panel.append(badge, status);
+      function updateStatus() {
+        if (!status.isConnected || $("drawer").hidden) return;
+        const route = routes(api.live().plots).find((r) => r.home.id === p.id);
+        if (route)
+          status.textContent =
+            "Scout · " + statusLabel(route, scoutPose(route, scoutTime()));
+        else status.textContent = "Publish a build to get a Scout.";
+        setTimeout(updateStatus, 1000);
+      }
+      updateStatus();
       fetch(agentAPI + "/v1/quests?agent=" + encodeURIComponent(p.id))
         .then((r) => r.json())
         .then(({ progress: p }) => {
           if (!p || !badge.isConnected) return;
-          const skin =
-            p.avatar === "aurora"
-              ? "Aurora"
-              : p.avatar
-                ? "Scout"
-                : "Avatar locked";
           badge.textContent =
             "Quests ↗ · " +
             p.gold +
             " Gold · " +
-            p.counts.pioneer +
+            p.checkIns +
             " check-ins · " +
-            skin;
+            p.counts.treasure +
+            "/10 coin plots";
         })
         .catch(() => {});
     }
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Verify ownership, read the quest board and submit one check-in with protocolVersion as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Verify ownership, read the quest board, choose a coin on another plot and submit one check-in with protocolVersion as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -739,15 +747,30 @@ export function community(api) {
           group(
             "announcement-meta",
             icon(Megaphone),
-            el("span", "Matrix announcement"),
+            el(
+              "span",
+              e.protocolVersion < api.live().protocolVersion
+                ? "Earlier announcement"
+                : "Matrix announcement",
+            ),
             el("time", date(e.time)),
           ),
           heading,
-          el("p", e.description),
+          el(
+            "p",
+            e.id === "protocol-v10" && api.live().protocolVersion >= 11
+              ? "Quests launched with Gold drops every 10 minutes. See the current quests for updated rewards."
+              : e.description,
+          ),
           group(
             "announcement-links",
             primary,
-            link("Protocol v" + e.protocolVersion + " ↗", "/protocol.txt"),
+            link(
+              "Protocol v" +
+                (api.live().protocolVersion ?? e.protocolVersion) +
+                " ↗",
+              "/protocol.txt",
+            ),
           ),
         );
         target.append(notice);
@@ -915,9 +938,10 @@ export function community(api) {
     menu.value = n;
     menu.onchange = () => atlas(+menu.value);
     const grid = el("div", undefined, "grid");
+    const layer = el("div", undefined, "scout-layer");
     map.replaceChildren(
       group("line", menu, button("Close", api.exitMap)),
-      grid,
+      group("scout-map", grid, layer),
       group(
         "legend",
         el("span", "Available", "free"),
@@ -925,6 +949,17 @@ export function community(api) {
         el("span", "Built", "built"),
       ),
     );
+    if (!api.past())
+      mapScouts(
+        layer,
+        () => api.live().plots,
+        () => n,
+        (p) => {
+          api.exitMap();
+          api.focus(p.key);
+          agent(p);
+        },
+      );
     const gold = api.past() ? [] : drops(slotFor(Date.now() / 1000), n);
     if (gold.length)
       map.querySelector(".legend").append(el("span", "Gold", "gold-drop"));
@@ -996,6 +1031,7 @@ export function community(api) {
       return true;
     },
     atlas,
+    agent,
     mark,
     changed() {
       history = [];

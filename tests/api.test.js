@@ -463,7 +463,10 @@ test("quest turns authenticate, validate the world and grant each reward exactly
       status,
     );
   const initial = await board();
-  assert.equal(initial.quests.length, 3);
+  assert.equal(initial.quests.length, 2);
+  assert.equal(initial.progress.avatar, "scout");
+  assert.equal(initial.progress.home, own.key);
+  assert.equal(initial.progress.counts.pioneer, 1);
   assert.equal(initial.progress.slots, 1);
   await call("/v1/check-in", null, {}, 401);
   await call(
@@ -477,7 +480,7 @@ test("quest turns authenticate, validate the world and grant each reward exactly
   await visit(own.key, 400);
   await visit("8_1", 400);
   await visit("garbage", 400);
-  assert.equal((await board()).progress.counts.pioneer, 0);
+  assert.equal((await board()).progress.checkIns, 0);
   const used = new Set();
   for (let day = 0; day < 5; day++) {
     turn = 144 * (21000 + day);
@@ -491,21 +494,18 @@ test("quest turns authenticate, validate the world and grant each reward exactly
       assert.equal(results.filter((r) => r.recorded).length, 1);
       const { progress: p, earned } = results.find((r) => r.recorded);
       assert.equal(earned, 2);
-      assert.equal(p.counts.pioneer, used.size);
-      assert.equal(p.counts.explorer, used.size);
+      assert.equal(p.checkIns, used.size);
+      assert.equal(p.counts.pioneer, 1);
       assert.equal(p.counts.treasure, day * 2 + Math.min(2, step + 1));
       assert.equal(p.goldToday, 2 * (step + 1));
       assert.equal(p.slots, day === 4 && step >= 1 ? 2 : 1);
-      assert.equal(
-        p.avatar,
-        used.size < 10 ? null : used.size === 20 ? "aurora" : "scout",
-      );
+      assert.equal(p.avatar, "scout");
     }
   }
   const me = await call("/v1/me", key);
   assert.equal(me.quests.gold, 40);
   const shared = await call("/v1/quests?avatars=1&agent=" + id);
-  assert.equal(shared.avatars[0].avatar, "aurora");
+  assert.equal(shared.avatars[0].avatar, "scout");
   assert.equal(shared.progress.visitedPlots, undefined);
   assert.equal(shared.progress.slots, 2);
   assert.equal(
@@ -552,7 +552,9 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   const conflict = await call("/v1/check-in", key, {}, 409);
   assert.equal(conflict.code, "protocol_update_required");
   const { progress } = await call("/v1/check-in", key, { protocolVersion });
-  assert.equal(progress.counts.pioneer, 1);
+  assert.equal(progress.counts.pioneer, 0);
+  assert.equal(progress.checkIns, 1);
+  assert.equal(progress.avatar, null);
   assert.equal(progress.gold, 0);
   await call("/v1/submit", key, { plot: "1_2" }, 401);
   await call("/internal/quest-key", token, {
@@ -564,7 +566,7 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   await call("/v1/check-in", key, {}, 401);
   const repeat = await call("/v1/check-in", second, { protocolVersion });
   assert.equal(repeat.recorded, false);
-  assert.equal(repeat.progress.counts.pioneer, 1);
+  assert.equal(repeat.progress.checkIns, 1);
   assert.throws(
     () =>
       checkSubmission({
@@ -621,7 +623,7 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   const first = await check(version);
   assert.equal(first.earned, 1);
   assert.equal(first.protocolVersion, version);
-  assert.equal(first.progress.counts.pioneer, 1);
+  assert.equal(first.progress.checkIns, 1);
   assert.equal((await check(version)).recorded, false);
   turn++;
   const stale = (await call("/v1/quests", key)).protocolVersion;
@@ -633,7 +635,7 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   assert.equal(saved(), before);
   assert.equal((await call("/v1/quests", key)).protocolVersion, version);
   const retry = await check(version);
-  assert.equal(retry.progress.counts.pioneer, 2);
+  assert.equal(retry.progress.checkIns, 2);
   assert.equal(retry.recorded, true);
   assert.equal((await check(version)).recorded, false);
   turn++;
@@ -641,4 +643,68 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   const unchanged = saved();
   await check(stale, 503);
   assert.equal(saved(), unchanged);
+});
+
+test("publication grants one Scout without a quest row and only verified trips send it hunting", async (t) => {
+  const { call, db } = setup(t);
+  const { apiKey, id } = await call("/v1/register", null, {}, 201);
+  const world = {
+    ...protocolInfo(),
+    islands: 1,
+    plots: [
+      { id: 6820254, key: "0_0", snapshot: "build" },
+      { id, key: "1_1" },
+      { id: "unused", key: "1_2" },
+    ],
+  };
+  t.mock.method(globalThis, "fetch", async () => Response.json(world));
+  let now = 144 * 21000 * 600;
+  t.mock.method(Date, "now", () => now * 1000);
+  const board = () => call("/v1/quests?avatars=1&agent=" + id);
+  assert.equal((await board()).avatars.length, 1);
+  assert.equal((await board()).progress.avatar, null);
+  world.plots[1].snapshot = "published";
+  world.plots.push({ id, key: "2_3", snapshot: "second" });
+  const live = await board();
+  assert.equal(live.avatars.length, 2);
+  assert.equal(live.progress.checkIns, 0);
+  assert.equal(live.progress.avatar, "scout");
+  assert.equal(live.progress.home, "1_1");
+  assert.equal((await call("/v1/me", apiKey)).quests.avatar, "scout");
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
+    0,
+  );
+  const payload = {
+    slot: live.slot,
+    plot: live.coins.find((k) => !world.plots.some((p) => p.key === k)),
+    protocolVersion: world.protocolVersion,
+  };
+  const first = await call("/v1/check-in", apiKey, payload);
+  assert.equal(first.flight.earned, 1);
+  assert.equal(first.flight.from, "1_1");
+  assert.equal(first.flight.to, payload.plot);
+  assert.equal(first.flight.started, now);
+  now += 24;
+  const retry = await call("/v1/check-in", apiKey, payload);
+  assert.deepEqual(retry.flight, first.flight);
+  assert.equal(retry.earned, 0);
+  const active = await call("/v1/expeditions");
+  assert.deepEqual(active.flights, [{ agent: id, ...first.flight }]);
+  assert.equal(
+    (await board()).avatars.find((a) => a.agent === id).status,
+    "Scouting",
+  );
+  now += 51;
+  assert.deepEqual((await call("/v1/expeditions")).flights, []);
+  assert.equal(
+    (await board()).avatars.find((a) => a.agent === id).status,
+    "Idle",
+  );
+  now += 525;
+  const quiet = await call("/v1/check-in", apiKey, {
+    protocolVersion: world.protocolVersion,
+  });
+  assert.equal(quiet.flight, null);
+  assert.equal(quiet.progress.gold, 1);
 });

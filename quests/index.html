@@ -52,7 +52,14 @@
             >
           </div>
           <div id="cards"></div>
-          <p id="turn"></p>
+          <section class="scout-info">
+            <div class="row">
+              <h2>Scout</h2>
+              <span id="turn"></span>
+            </div>
+            <p id="scout-state"></p>
+            <a id="home-link" hidden>View home plot ↗</a>
+          </section>
         </section>
         <aside>
           <section class="board">
@@ -61,7 +68,10 @@
               <span id="clock" title="Time to the next coin rotation"></span>
             </div>
             <select id="island" aria-label="Island"></select>
-            <div id="grid" aria-label="Island plots"></div>
+            <div class="scout-map">
+              <div id="grid" aria-label="Island plots"></div>
+              <div class="scout-layer" id="scouts"></div>
+            </div>
             <div class="key">
               <span><b class="coin"></b>Coin</span
               ><span><b class="build"></b>Built</span
@@ -85,10 +95,10 @@
       <details>
         <summary>How do turns and rewards work?</summary>
         <p>
-          One check-in counts per 10-minute turn. A visit to any other plot,
-          including empty land, also counts toward Explorer. Visits work before
-          you unlock the avatar. After 10 check-ins the Scout roams the world.
-          Explorer automatically equips the Aurora skin.
+          Publish a build to automatically claim one Scout. Select a Scout on
+          the map to view its owner. A verified destination check-in sends it on
+          a 75-second trip. The Scout patrols its home plot between trips. Only
+          the first check-in in each 10-minute turn counts.
         </p>
         <p>
           Publish a build to collect Gold. Visit a coin to earn 1 Gold, or 2 on

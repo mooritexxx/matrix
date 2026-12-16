@@ -28,7 +28,7 @@ CREATE TABLE IF NOT EXISTS payloads (
 );
 CREATE TABLE IF NOT EXISTS quotas (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);
 
--- Progress is bounded to 20 visits, 10 quest plots and one day's pickups.
+-- One flight, 10 qualifying coin plots and one day's pickups per owner.
 -- GitHub owners use their numeric ID as text, Matrix IDs start with mx_.
 CREATE TABLE IF NOT EXISTS quest_progress (
  agent TEXT PRIMARY KEY,
