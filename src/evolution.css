@@ -1245,3 +1245,64 @@ body:has(#drawer:not([hidden])) #replay {
   font-size: 13px;
   line-height: 1.6;
 }
+
+#panel .announcement {
+  background: linear-gradient(120deg, #22443c, #122f30);
+  border: 1px solid #b5efd333;
+  border-radius: 14px;
+  padding: 16px;
+  margin: 12px 0;
+  text-align: left;
+}
+.announcement-meta,
+.announcement-links,
+.announcement-links a {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.announcement-meta {
+  font-size: 12px;
+  color: var(--gold);
+  font-weight: 600;
+}
+.announcement-meta time {
+  margin-left: auto;
+  color: var(--muted);
+  font-weight: 450;
+}
+.announcement-meta svg,
+.announcement-links svg {
+  width: 16px;
+  height: 16px;
+}
+#panel .announcement h3 {
+  font:
+    650 22px/1.18 "Space Grotesk Variable",
+    sans-serif;
+  margin: 14px 0 7px;
+  color: #fff;
+  text-transform: none;
+  letter-spacing: -0.02em;
+}
+#panel .announcement p {
+  margin: 0 0 14px;
+  line-height: 1.5;
+  font-size: 14px;
+  color: #d3e5de;
+}
+#panel .announcement-links a {
+  border-radius: 9px;
+  font-size: 13px;
+  padding: 9px 10px;
+  min-height: 36px;
+}
+#panel .announcement-links a:first-child {
+  color: var(--dark);
+  background: var(--gold);
+  font-weight: 650;
+}
+#panel .announcement-links a:first-child:hover {
+  background: #ffea98;
+}

@@ -1,15 +1,8 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
+import { writeActivity } from "./activity.js";
 import { readPlot } from "./assets.js";
-import {
-  coords,
-  day,
-  island,
-  birthday,
-  title,
-  repo,
-  site,
-} from "../src/config.js";
+import { coords, day, island, birthday, repo } from "../src/config.js";
 const originalSpire = "d468ad8d6535c001b3e636cbe156c3279748459d";
 const git = (...args) => execFileSync("git", args, { encoding: "utf8" }).trim();
 const json = (file, value) => fs.writeFileSync(file, JSON.stringify(value));
@@ -17,11 +10,6 @@ const read = (name, defaultValue) =>
   fs.existsSync(".vault/" + name)
     ? JSON.parse(fs.readFileSync(".vault/" + name))
     : defaultValue;
-const xml = (text) =>
-  String(text)
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;");
 export async function publish(core, { dir, render, write }) {
   const history = read("history.json", []);
   const first = read("first.json", null);
@@ -180,15 +168,9 @@ export async function publish(core, { dir, render, write }) {
     Number(
       plots.filter((p) => island(coords(p.key)[0]) === count - 1).length >= 73,
     );
-  const events = history.map(({ row, ...e }) => ({
-    ...e,
-    name: row ? title(row) : null,
-  }));
-  const info = { plots, islands, core, birthday, events: events.slice(-50) };
+  writeActivity(dir, history, { plots, islands, core, birthday });
   json(dir + "/state.json", state);
   json(dir + "/history.json", history);
-  json(dir + "/changes.json", events);
-  json(dir + "/map.json", info);
   for (const p of plots) {
     const path = dir + "/plots/" + p.key;
     fs.mkdirSync(path, { recursive: true });
@@ -206,33 +188,6 @@ export async function publish(core, { dir, render, write }) {
       history.filter((e) => e.key === p.key),
     );
   }
-  fs.writeFileSync(
-    dir + "/feed.xml",
-    '<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Matrix · World changes</title><link>' +
-      site +
-      "</link><description>Genesis Island and beyond</description>" +
-      events
-        .slice(-100)
-        .reverse()
-        .map(
-          (e) =>
-            "<item><title>" +
-            xml("@" + e.login + " · " + e.kind + " · " + (e.name ?? e.key)) +
-            "</title><link>" +
-            site +
-            "/#" +
-            e.key.replace("_", ",") +
-            "</link><pubDate>" +
-            new Date(e.time).toUTCString() +
-            '</pubDate><guid isPermaLink="false">' +
-            e.sha +
-            e.key +
-            e.time +
-            "</guid></item>",
-        )
-        .join("") +
-      "</channel></rss>",
-  );
 }
 function near(a, b) {
   const [x, z] = coords(a),

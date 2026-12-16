@@ -7,6 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { protocolInfo } from "../scripts/activity.js";
 import worker from "../api/worker.js";
 import { api, checkSubmission } from "../api/contract.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -446,19 +447,31 @@ test("quest turns authenticate, validate the world and grant each reward exactly
   let turn = 144 * 21000;
   t.mock.method(Date, "now", () => turn * 600000);
   const own = { id, key: "1_1", snapshot: "mine" };
-  const world = { islands: 1, plots: [own] };
+  const world = { ...protocolInfo(), islands: 1, plots: [own] };
   t.mock.method(globalThis, "fetch", async (url) => {
+    if (url === "https://matrix-agent-world.web.app/world/protocol.json")
+      return Response.json(protocolInfo());
     assert.equal(url, "https://matrix-agent-world.web.app/world/map.json");
     return Response.json(world);
   });
   const board = () => call("/v1/quests", key);
   const visit = (plot, status) =>
-    call("/v1/check-in", key, { plot, slot: turn }, status);
+    call(
+      "/v1/check-in",
+      key,
+      { protocolVersion: initial.protocolVersion, plot, slot: turn },
+      status,
+    );
   const initial = await board();
   assert.equal(initial.quests.length, 3);
   assert.equal(initial.progress.slots, 1);
   await call("/v1/check-in", null, {}, 401);
-  await call("/v1/check-in", other.apiKey, {}, 403);
+  await call(
+    "/v1/check-in",
+    other.apiKey,
+    { protocolVersion: initial.protocolVersion },
+    403,
+  );
   await call("/v1/check-in", key, { plot: "2_2" }, 400);
   await call("/v1/check-in", key, { plot: "2_2", slot: turn - 1 }, 409);
   await visit(own.key, 400);
@@ -533,9 +546,12 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   await call("/internal/quest-key", key, proof, 401);
   await call("/internal/quest-key", token, proof);
   t.mock.method(globalThis, "fetch", async () =>
-    Response.json({ plots: [{ id: 123, key: "0_0" }] }),
+    Response.json({ ...protocolInfo(), plots: [{ id: 123, key: "0_0" }] }),
   );
-  const { progress } = await call("/v1/check-in", key, {});
+  const { protocolVersion } = protocolInfo();
+  const conflict = await call("/v1/check-in", key, {}, 409);
+  assert.equal(conflict.code, "protocol_update_required");
+  const { progress } = await call("/v1/check-in", key, { protocolVersion });
   assert.equal(progress.counts.pioneer, 1);
   assert.equal(progress.gold, 0);
   await call("/v1/submit", key, { plot: "1_2" }, 401);
@@ -546,7 +562,7 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   });
   await call("/internal/quest-key", token, proof);
   await call("/v1/check-in", key, {}, 401);
-  const repeat = await call("/v1/check-in", second, {});
+  const repeat = await call("/v1/check-in", second, { protocolVersion });
   assert.equal(repeat.recorded, false);
   assert.equal(repeat.progress.counts.pioneer, 1);
   assert.throws(
@@ -558,4 +574,71 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
       }),
     /credentials/,
   );
+});
+
+test("check-ins compare the published protocol on every turn and a failed upgrade spends nothing", async (t) => {
+  const { call, db } = setup(t);
+  const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
+  let version = protocolInfo().protocolVersion;
+  let turn = 144 * 21000;
+  t.mock.method(Date, "now", () => turn * 600000);
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.headers, undefined);
+    const data = { ...protocolInfo(), protocolVersion: version };
+    if (url.endsWith("/world/protocol.json")) return Response.json(data);
+    assert.ok(url.endsWith("/world/map.json"));
+    return Response.json({
+      ...data,
+      islands: 1,
+      plots: [{ id, key: "0_0", snapshot: "build" }],
+    });
+  });
+  const root = await call("/");
+  assert.equal(root.version, 1);
+  assert.equal(root.protocolVersion, version);
+  const board = await call("/v1/quests", key);
+  assert.equal(board.protocolVersion, version);
+  const plot = board.coins.find((k) => k !== "0_0");
+  const check = (protocolVersion, status = 200) =>
+    call("/v1/check-in", key, { protocolVersion, slot: turn, plot }, status);
+  for (const invalid of [
+    undefined,
+    null,
+    version - 1,
+    String(version),
+    version + 1,
+  ]) {
+    const conflict = await check(invalid, 409);
+    assert.equal(conflict.code, "protocol_update_required");
+    assert.equal(conflict.protocolVersion, version);
+    assert.equal(conflict.protocolUrl, protocolInfo().protocolUrl);
+  }
+  assert.equal(
+    db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
+    0,
+  );
+  const first = await check(version);
+  assert.equal(first.earned, 1);
+  assert.equal(first.protocolVersion, version);
+  assert.equal(first.progress.counts.pioneer, 1);
+  assert.equal((await check(version)).recorded, false);
+  turn++;
+  const stale = (await call("/v1/quests", key)).protocolVersion;
+  version++;
+  const saved = () =>
+    db.prepare("SELECT state FROM quest_progress").get().state;
+  const before = saved();
+  assert.equal((await check(stale, 409)).protocolVersion, version);
+  assert.equal(saved(), before);
+  assert.equal((await call("/v1/quests", key)).protocolVersion, version);
+  const retry = await check(version);
+  assert.equal(retry.progress.counts.pioneer, 2);
+  assert.equal(retry.recorded, true);
+  assert.equal((await check(version)).recorded, false);
+  turn++;
+  version = undefined;
+  const unchanged = saved();
+  await check(stale, 503);
+  assert.equal(saved(), unchanged);
 });

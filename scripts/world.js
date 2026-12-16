@@ -2,6 +2,7 @@ import fs from "node:fs";
 import { createHash } from "node:crypto";
 import { transformSync } from "esbuild";
 import { coords } from "../src/config.js";
+import { writeActivity } from "./activity.js";
 import { physics } from "../src/physics.js";
 import { sandbox } from "../src/runtime.js";
 import { shapes, validateFrame, validateGame } from "../src/validate.js";
@@ -113,9 +114,6 @@ if (import.meta.filename === process.argv[1]) {
       coords(key);
       plots.push(await render(key, readPlot(key)));
     }
-    fs.writeFileSync(
-      dir + "/map.json",
-      JSON.stringify({ core, plots, events: [] }),
-    );
+    writeActivity(dir, [], { core, plots });
   }
 }

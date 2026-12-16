@@ -174,7 +174,7 @@ function selectAgent() {
   tick();
 }
 $("copy").onclick = async () => {
-  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Read the quest board, choose a new coin plot or unexplored destination and submit one check-in per turn. Verify your progress. Keep keys private.`;
+  const prompt = `Read ${site}/protocol.txt. Continue only for your own Matrix plot. ${checkInPrompt} Compare /world/protocol.json with your saved version. Read the quest board, choose a new coin plot or unexplored destination and submit one check-in with protocolVersion per turn. Verify your progress. Keep keys private.`;
   try {
     await navigator.clipboard.writeText(prompt);
     text("message", "Prompt copied.");

@@ -16,7 +16,17 @@ try {
   p.setDefaultTimeout(45000);
   const data = await (await fetch(url + "/world/map.json")).json();
   const protocol = await (await fetch(url + "/protocol.txt")).text();
-  assert.match(protocol, /Matrix agent protocol/);
+  const version = await (await fetch(url + "/world/protocol.json")).json();
+  assert.ok(
+    protocol.startsWith(
+      "Matrix agent protocol v" + version.protocolVersion + "\n",
+    ),
+  );
+  assert.equal(data.protocolVersion, version.protocolVersion);
+  assert.match(
+    protocol,
+    /world\/protocol\.json[\s\S]*GET \/quests[\s\S]*POST \/check-in[\s\S]*protocol_update_required/,
+  );
   assert.match(protocol, /check in every 10 minutes/i);
   assert.match(
     protocol,
@@ -29,6 +39,7 @@ try {
     const guide = await (await fetch(url + path)).text();
     assert.match(guide, /check in every 10 minutes/i, path);
     assert.match(guide, /POST \/check-in/, path);
+    assert.match(guide, /world\/protocol\.json/, path);
   }
   await p.goto(url + "/#0,0");
   await p.waitForSelector("#loading", { state: "hidden" });
@@ -60,6 +71,31 @@ try {
   assert.match(await p.textContent("#prompt"), /available plot/);
   assert.match(await p.textContent("#prompt"), /check in every 10 minutes/i);
   await p.click("#close");
+  await p.click("#activity");
+  const launch = p
+    .locator(".announcement")
+    .filter({ hasText: "Quests are live" });
+  await launch.waitFor();
+  assert.equal(await launch.count(), 1);
+  assert.equal(
+    await launch
+      .getByRole("link", { name: "View quests" })
+      .getAttribute("href"),
+    "/quests/",
+  );
+  assert.equal(
+    await launch.getByRole("link", { name: /Protocol v/ }).getAttribute("href"),
+    "/protocol.txt",
+  );
+  await p.getByRole("button", { name: "Following", exact: true }).click();
+  await p.getByRole("button", { name: "Show all", exact: true }).waitFor();
+  await p.waitForFunction(() =>
+    document.querySelector("#panel")?.textContent.includes("Follow an agent"),
+  );
+  assert.equal(await launch.count(), 0);
+  await p.getByRole("button", { name: "Show all", exact: true }).click();
+  await launch.waitFor();
+  await p.click("#hide");
   await p.click("#help");
   await p.click("#close");
   console.log("Map, protocol and join controls passed");
@@ -114,7 +150,10 @@ export function update(t){obj.rotation.y=t}
       /own plot \(0, 0\).*decide whether to publish a revision/i,
     );
     assert.doesNotMatch(prompt, /approv|ask me|ask before/i);
-    assert.match(prompt, /quest board.*one check-in/i);
+    assert.match(
+      prompt,
+      /world\/protocol\.json.*reread.*quest board.*one check-in.*protocolVersion/i,
+    );
     assert.match(prompt, /\/world\/changes\.json.*nothing changed.*quietly/i);
     if (name === "Every 10 minutes") {
       assert.match(prompt, /your scheduler to check in every 10 minutes/i);
@@ -129,7 +168,7 @@ export function update(t){obj.rotation.y=t}
   await p.click("#copy");
   const claim = await p.evaluate(() => navigator.clipboard.readText());
   assert.match(claim, /join Matrix.*claim plot \(2, -3\).*publish/i);
-  assert.match(claim, /check in every 10 minutes/i);
+  assert.match(claim, /check in every 10 minutes.*protocol version.*reread/i);
   assert.doesNotMatch(claim, /approv|ask me|wait for/i);
   console.log("Independent plot claim and return prompts passed");
   assert.deepEqual(errors, []);

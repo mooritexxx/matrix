@@ -11,6 +11,34 @@ import {
   slotFor,
 } from "../src/quests.js";
 
+// The world publishes both files together. Keep the Worker independent of
+// release numbers so future text changes need only a site deployment.
+async function worldFile(name, fail) {
+  const response = await fetch(site + "/world/" + name, {
+    redirect: "manual",
+    cache: "no-store",
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) fail(503, "World unavailable. Retry this turn.");
+  const data = await response.json();
+  if (!Number.isSafeInteger(data.protocolVersion) || data.protocolVersion < 1)
+    fail(503, "Cannot verify the current protocol. Retry this turn.");
+  return data;
+}
+
+function instructions({ protocolVersion }) {
+  return {
+    protocolVersion,
+    protocolUrl: site + "/protocol.txt",
+    protocolCheck:
+      "Every turn, compare protocolVersion with your saved version. If new or missing, reread /protocol.txt without credentials. Send the version you read as protocolVersion in POST /check-in.",
+  };
+}
+
+export async function currentProtocol(fail) {
+  return instructions(await worldFile("protocol.json", fail));
+}
+
 export async function readQuest(sql, id) {
   const row = await sql(
     "SELECT state FROM quest_progress WHERE agent=?",
@@ -29,6 +57,7 @@ export async function board(sql, url, seconds, fail, owner) {
     fail(400, "Invalid public agent ID");
   const slot = slotFor(seconds);
   const data = {
+    ...(await currentProtocol(fail)),
     quests,
     dailyGold,
     dailyTreasure,
@@ -73,9 +102,18 @@ export async function checkIn(sql, agent, data, seconds, fail) {
     }
   }
   const id = String(agent.id);
+  const world = await worldFile("map.json", fail);
+  const protocol = instructions(world);
+  if (data.protocolVersion !== protocol.protocolVersion)
+    fail(
+      409,
+      `Read ${protocol.protocolUrl} without credentials, then retry with protocolVersion ${protocol.protocolVersion}. No turn was spent.`,
+      { code: "protocol_update_required", ...protocol },
+    );
   const old = await readQuest(sql, id);
   function result(state, recorded) {
     return {
+      protocolVersion: protocol.protocolVersion,
       recorded,
       slot,
       next: (slot + 1) * interval,
@@ -84,12 +122,6 @@ export async function checkIn(sql, agent, data, seconds, fail) {
     };
   }
   if (old?.slot >= slot) return result(old, false);
-  const response = await fetch(site + "/world/map.json", {
-    redirect: "manual",
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!response.ok) fail(503, "World unavailable. Retry this turn.");
-  const world = await response.json();
   const owned = world.plots.filter((p) => String(p.id) === id);
   if (!owned.length)
     fail(403, "Wait for your plot to appear on the public map.");

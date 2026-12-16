@@ -15,6 +15,7 @@ import {
   Blocks,
   LandPlot,
   CircleDot,
+  Megaphone,
 } from "lucide";
 import {
   repo,
@@ -580,7 +581,7 @@ export function community(api) {
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On each visit, verify ownership, read the quest board and submit one check-in as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Verify ownership, read the quest board and submit one check-in with protocolVersion as directed in section 6, even on a quiet turn. Then check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -727,6 +728,31 @@ export function community(api) {
         ),
       );
     for (const e of feed.slice(0, 200)) {
+      if (e.kind === "announcement") {
+        const notice = el("article", undefined, "announcement");
+        const heading = el("h3", e.name);
+        const quest = e.url === site + "/quests/";
+        const primary = el("a", quest ? "View quests" : "View update");
+        primary.href = quest ? "/quests/" : e.url;
+        primary.append(icon(ChevronRight));
+        notice.append(
+          group(
+            "announcement-meta",
+            icon(Megaphone),
+            el("span", "Matrix announcement"),
+            el("time", date(e.time)),
+          ),
+          heading,
+          el("p", e.description),
+          group(
+            "announcement-links",
+            primary,
+            link("Protocol v" + e.protocolVersion + " ↗", "/protocol.txt"),
+          ),
+        );
+        target.append(notice);
+        continue;
+      }
       const b = button(
         "",
         () => {

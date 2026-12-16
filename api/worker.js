@@ -6,7 +6,7 @@ import {
   maxBody,
 } from "./contract.js";
 import { repo, site } from "../src/config.js";
-import { board, checkIn, readQuest } from "./quests.js";
+import { board, checkIn, currentProtocol, readQuest } from "./quests.js";
 import { progress, slotFor } from "../src/quests.js";
 
 const encoder = new TextEncoder();
@@ -26,8 +26,8 @@ const headers = {
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 const send = (data, status = 200) => Response.json(data, { status, headers });
-function fail(status, error) {
-  throw send({ error }, status);
+function fail(status, error, details) {
+  throw send({ error, ...details }, status);
 }
 
 async function fingerprint(secret, text) {
@@ -131,7 +131,11 @@ async function route(req, env, ctx) {
   const method = req.method;
   if (method === "OPTIONS") return new Response(null, { headers, status: 204 });
   if (path === "/" && method === "GET")
-    return send({ protocol: site + "/protocol.txt", version: 1 });
+    return send({
+      protocol: site + "/protocol.txt",
+      version: 1,
+      ...(await currentProtocol(fail)),
+    });
   if (path.startsWith("/internal/")) {
     if (
       !env.MATRIX_INBOX_TOKEN ||

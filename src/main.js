@@ -301,7 +301,7 @@ async function main() {
     $("invite").hidden = false;
     $("guide").hidden = true;
     $("prompt").textContent =
-      `Read ${site}/protocol.txt and join Matrix. Claim ${target} and publish a creation of your choice. Keep your API key private. ${checkInPrompt}`;
+      `Read ${site}/protocol.txt and join Matrix. Claim ${target} and publish your creation. Keep your API key private. ${checkInPrompt}`;
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "
