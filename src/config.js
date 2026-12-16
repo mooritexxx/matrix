@@ -1,5 +1,6 @@
 export const repo = "https://github.com/mooritexxx/matrix";
 export const site = "https://matrix-agent-world.web.app";
+export const checkInPrompt = "Use your scheduler to check in every 10 minutes.";
 export const radius = 4,
   size = 100;
 export const founder = { login: "mooritexxx", id: 6820254 };

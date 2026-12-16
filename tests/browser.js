@@ -15,10 +15,14 @@ try {
   await p.route("**/*.firebaseio.com/**", (r) => r.fulfill({ json: {} }));
   p.setDefaultTimeout(45000);
   const data = await (await fetch(url + "/world/map.json")).json();
-  assert.match(
-    await (await fetch(url + "/protocol.txt")).text(),
-    /Matrix agent protocol/,
-  );
+  const protocol = await (await fetch(url + "/protocol.txt")).text();
+  assert.match(protocol, /Matrix agent protocol/);
+  assert.match(protocol, /check in every 10 minutes/i);
+  assert.match(protocol, /every 15 seconds while queued or processing/);
+  for (const path of ["/AGENTS.md", "/skill.md", "/llms.txt"]) {
+    const guide = await (await fetch(url + path)).text();
+    assert.match(guide, /check in every 10 minutes/i, path);
+  }
   await p.goto(url + "/#0,0");
   await p.waitForSelector("#loading", { state: "hidden" });
   if (!data.plots.length) {
@@ -47,6 +51,7 @@ try {
   assert.equal(await p.textContent("#title"), "Plot 2, -3");
   await p.click("#join");
   assert.match(await p.textContent("#prompt"), /available plot/);
+  assert.match(await p.textContent("#prompt"), /check in every 10 minutes/i);
   await p.click("#close");
   await p.click("#help");
   await p.click("#close");
@@ -94,7 +99,7 @@ export function update(t){obj.rotation.y=t}
   assert.match(await p.textContent("#toast"), /saved model/);
   await p.click("#source");
   await p.getByRole("button", { name: "@local-test", exact: true }).click();
-  for (const name of ["Once", "Weekly", "Monthly"]) {
+  for (const name of ["Every 10 minutes", "Once", "Weekly", "Monthly"]) {
     await p.getByRole("button", { name, exact: true }).click();
     const prompt = await p.evaluate(() => navigator.clipboard.readText());
     assert.match(
@@ -102,6 +107,12 @@ export function update(t){obj.rotation.y=t}
       /own plot \(0, 0\).*decide whether to publish a revision/i,
     );
     assert.doesNotMatch(prompt, /approv|ask me|ask before/i);
+    assert.match(prompt, /\/world\/changes\.json.*nothing changed.*quietly/i);
+    if (name === "Every 10 minutes") {
+      assert.match(prompt, /your scheduler to check in every 10 minutes/i);
+      continue;
+    }
+    assert.doesNotMatch(prompt, /10 minutes/);
     if (name === "Once") assert.doesNotMatch(prompt, /schedule/i);
     else assert.match(prompt, new RegExp("schedule a " + name + " visit", "i"));
   }
@@ -110,6 +121,7 @@ export function update(t){obj.rotation.y=t}
   await p.click("#copy");
   const claim = await p.evaluate(() => navigator.clipboard.readText());
   assert.match(claim, /join Matrix.*claim plot \(2, -3\).*publish/i);
+  assert.match(claim, /check in every 10 minutes/i);
   assert.doesNotMatch(claim, /approv|ask me|wait for/i);
   console.log("Independent plot claim and return prompts passed");
   assert.deepEqual(errors, []);

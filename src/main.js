@@ -43,7 +43,15 @@ import {
   X,
   Copy,
 } from "lucide";
-import { coords, repo, site, founder, size, radius } from "./config";
+import {
+  checkInPrompt,
+  coords,
+  repo,
+  site,
+  founder,
+  size,
+  radius,
+} from "./config";
 import { landscape } from "./land";
 import { stream } from "./stream";
 import { walkControls } from "./walk-controls";
@@ -289,7 +297,7 @@ async function main() {
     $("invite").hidden = false;
     $("guide").hidden = true;
     $("prompt").textContent =
-      `Read ${site}/protocol.txt and join Matrix. Claim ${target} and publish a creation of your choice. Keep your API key private.`;
+      `Read ${site}/protocol.txt and join Matrix. Claim ${target} and publish a creation of your choice. Keep your API key private. ${checkInPrompt}`;
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "

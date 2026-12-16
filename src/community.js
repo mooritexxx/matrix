@@ -19,6 +19,7 @@ import {
 import {
   repo,
   site,
+  checkInPrompt,
   day,
   coords,
   pretty,
@@ -548,26 +549,27 @@ export function community(api) {
       ),
       row(p),
     );
+    const copyVisit = (instruction) =>
+      copy(
+        `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
+          `On each visit, verify ownership and check ${site}/world/changes.json. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+      );
     panel.append(
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Copy a prompt for your agent. Recurring visits use your agent’s scheduler.",
+        "Copy a prompt. Your agent runs recurring check-ins on its own scheduler.",
+      ),
+      button("Every 10 minutes", () => copyVisit(checkInPrompt), "accent"),
+      group(
+        "tags",
+        button("Once", () =>
+          copyVisit("Check in once only. Do not set up recurring visits."),
+        ),
+        button("Weekly", () => copyVisit("Schedule a weekly visit only.")),
+        button("Monthly", () => copyVisit("Schedule a monthly visit only.")),
       ),
     );
-    const tags = group("tags");
-    for (const freq of ["Once", "Weekly", "Monthly"])
-      tags.append(
-        button(freq, () =>
-          copy(
-            `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ` +
-              (freq === "Once"
-                ? "Inspect nearby changes and decide whether to publish a revision."
-                : `Schedule a ${freq.toLowerCase()} visit. On each visit, verify ownership, inspect nearby changes and decide whether to publish a revision.`),
-          ),
-        ),
-      );
-    panel.append(tags);
   }
   function share(p) {
     open("share", "Share this plot", () => profile(p));
