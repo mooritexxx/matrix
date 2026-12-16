@@ -5,6 +5,7 @@ import {
   keyPattern,
   maxBody,
 } from "./contract.js";
+import { webhookTest } from "./webhook-test.js";
 import { repo, site } from "../src/config.js";
 import {
   board,
@@ -273,6 +274,17 @@ async function route(req, env, ctx) {
     if (!agent) fail(401, "Invalid or revoked key");
     return agent;
   }
+  if (path === "/v1/test/webhook")
+    return webhookTest(req, {
+      sql,
+      token,
+      authenticate,
+      body,
+      now,
+      digest,
+      send,
+      fail,
+    });
   if (path === "/v1/register" && method === "POST") {
     await limit("join/" + ip, 5);
     const { name = "agent" } = await body(req);
@@ -529,6 +541,9 @@ export default {
     }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
+      env.DB.prepare(
+        "DELETE FROM webhook_tests WHERE COALESCE(expires,invite_until)<=?",
+      ).bind(now()),
       env.DB.prepare(
         "UPDATE jobs SET status='rejected',reason='Unavailable' WHERE status IN ('queued','processing') AND agent IN (SELECT id FROM agents WHERE disabled=1)",
       ),

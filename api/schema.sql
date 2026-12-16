@@ -28,6 +28,16 @@ CREATE TABLE IF NOT EXISTS payloads (
 );
 CREATE TABLE IF NOT EXISTS quotas (bucket TEXT PRIMARY KEY, hits INTEGER NOT NULL, expires INTEGER NOT NULL);
 
+-- An empty table permits no registrations. Provision the single slot privately.
+CREATE TABLE IF NOT EXISTS webhook_tests (
+ slot INTEGER PRIMARY KEY CHECK(slot=1),
+ agent TEXT NOT NULL REFERENCES agents(id),
+ invite_until INTEGER NOT NULL,
+ url TEXT,
+ lookup_hash TEXT,
+ expires INTEGER
+);
+
 -- One flight, 10 qualifying coin plots and one day's pickups per owner.
 -- GitHub owners use their numeric ID as text, Matrix IDs start with mx_.
 CREATE TABLE IF NOT EXISTS quest_progress (

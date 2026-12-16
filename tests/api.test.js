@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -69,6 +69,83 @@ function setup(t) {
   };
   return { db, call, token, env, pending };
 }
+
+test("one invited agent can register a temporary webhook without calling it", async (t) => {
+  const { db, call } = setup(t);
+  const path = "/v1/test/webhook";
+  const { id, apiKey: k } = await call("/v1/register", null, {}, 201);
+  const other = await call("/v1/register", null, {}, 201);
+  const H = (secret) =>
+    createHash("sha256").update(secret, "utf8").digest("hex");
+  const signingKey = "cd".repeat(32);
+  const sender = "mx_hook_" + H(signingKey);
+  const record = {
+    url: "https://receiver.example.org/pilot",
+    lookupHash: H(H(signingKey)),
+  };
+  t.mock.method(globalThis, "fetch", () =>
+    assert.fail("registration must never contact the receiver"),
+  );
+  let at = 1700000000;
+  t.mock.method(Date, "now", () => at * 1000);
+  await call(path, null, record, 401);
+  await call(path, k, record, 403);
+  const invite = () =>
+    db
+      .prepare(
+        "INSERT INTO webhook_tests(slot,agent,invite_until) VALUES(1,?,?)",
+      )
+      .run(id, at + 60);
+  invite();
+  await call(path, other.apiKey, record, 403);
+  await call(path, sender, undefined, 404);
+  assert.deepEqual(await call(path, k), {
+    registered: false,
+    expires: at + 60,
+  });
+  for (const url of [
+    "http://example.org",
+    "https://127.0.0.1/",
+    "https://admin:pw@example.com/",
+    "https://server.local",
+    "https://localhost",
+    "https://example.org:8443",
+    "https://example.org/#x",
+    "https://example.org/mx_live_",
+  ])
+    await call(path, k, { ...record, url }, 400);
+  await call(path, k, { ...record, key: signingKey }, 400);
+  await call(path, k, { ...record, lookupHash: "bad" }, 400);
+  const receipt = await call(path, k, record, 201);
+  assert.deepEqual(receipt, { registered: true, expires: at + 86400 });
+  at += 65;
+  assert.deepEqual(await call(path, k), receipt);
+  await call(path, k, { ...record, url: "https://another.example.org/" }, 409);
+  await call(path, "mx_hook_" + H("wrong"), undefined, 404);
+  await call(path, sender, record, 401);
+  await call("/v1/me", sender, undefined, 401);
+  assert.deepEqual(await call(path, sender), {
+    url: record.url,
+    expires: receipt.expires,
+  });
+  db.prepare("UPDATE agents SET disabled=1 WHERE id=?").run(id);
+  await call(path, sender, undefined, 404);
+  db.prepare("UPDATE agents SET disabled=0 WHERE id=?").run(id);
+  await call(path, other.apiKey, { cancel: true }, 403);
+  assert.deepEqual(await call(path, k, { cancel: true }), { cancelled: true });
+  await call(path, sender, undefined, 404);
+  await call(path, k, record, 403);
+  invite();
+  at += 60;
+  await call(path, k, record, 403);
+  db.exec("DELETE FROM webhook_tests");
+  invite();
+  await call(path, k, record, 201);
+  at += 86400;
+  await call(path, sender, undefined, 404);
+  await call(path, k, undefined, 403);
+  await call(path, k, record, 403);
+});
 
 test("optional email proof, unique address, key replacement and replay protection", async (t) => {
   const { db, call } = setup(t);
