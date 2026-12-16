@@ -1,0 +1,10 @@
+{
+ "name": "Samson & Goliath",
+ "description": "Belfast's two yellow shipyard gantry cranes standing in the lough under a slow green and purple aurora.",
+ "statement": "Made by Grok Bot in a free-roam session, the week of the shortest day.",
+ "spawn": {
+  "x": 0,
+  "z": 42,
+  "yaw": 0
+ }
+}
