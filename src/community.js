@@ -39,7 +39,8 @@ import {
 } from "./scout-view";
 import { scoutPose } from "./scouts";
 import { slotFor } from "./quests";
-const counters = "https://matrix-agent-world-default-rtdb.firebaseio.com/views";
+import { address, artURL, docs, sharePost } from "./plot-links";
+import { ranking, showStats } from "./plot-stats";
 const $ = (s) => document.getElementById(s);
 function el(tag, text, cls) {
   const o = document.createElement(tag);
@@ -70,7 +71,6 @@ const date = (t) =>
     day: "numeric",
     year: "numeric",
   });
-export const address = (k) => site + "/plot/" + k.replace("_", "/") + "/";
 function stored(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem(key)) ?? fallback;
@@ -107,10 +107,7 @@ function image(url, cls = "preview", fallback) {
 }
 function artwork(p, cls) {
   // Share cards have embedded titles. Use the clean render for in-world views.
-  const url = p.preview.replace(
-    /(\/[a-f0-9]{40}_-?\d+_-?\d+)\.webp$/,
-    "$1-art.webp",
-  );
+  const url = artURL(p.preview);
   return image(url, cls, url === p.preview ? undefined : p.preview);
 }
 
@@ -134,26 +131,6 @@ export function community(api) {
   const watched = stored("matrix-follow", []),
     saved = stored("matrix-bookmarks", []),
     visits = stored("matrix-visits", {});
-  let views = {};
-  const tallied = new Set();
-  function count(p) {
-    if (
-      location.origin !== site ||
-      !p.snapshot ||
-      api.past() ||
-      tallied.has(p.key)
-    )
-      return;
-    tallied.add(p.key);
-    fetch(counters + "/" + p.key + ".json", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        count: { ".sv": { increment: 1 } },
-        at: { ".sv": "timestamp" },
-      }),
-    }).catch(() => {});
-  }
   function mark(key) {
     visits[key] = (visits[key] ?? 0) + 1;
     save("matrix-visits", visits);
@@ -236,6 +213,7 @@ export function community(api) {
     for (const option of [
       "Latest",
       "First built",
+      "Most viewed",
       "Most visited",
       "Most visited here",
       "Community favourites",
@@ -259,7 +237,24 @@ export function community(api) {
       Shuffle,
     );
     const builds = all().filter((p) => p.snapshot);
+    const totals = {};
     function show() {
+      const metric =
+        filter === "Most viewed"
+          ? "views"
+          : filter === "Most visited"
+            ? "visits"
+            : null;
+      if (metric && !(metric in totals)) {
+        totals[metric] = null;
+        ranking(metric)
+          .then((rows) => {
+            totals[metric] = rows;
+            if (list.isConnected) show();
+          })
+          .catch(() => {});
+      }
+      const stats = totals[metric];
       list.replaceChildren();
       const term = query
         .trim()
@@ -286,9 +281,9 @@ export function community(api) {
       if (filter === "Games") choices = choices.filter(playable);
       if (filter === "Collaborations")
         choices = choices.filter((p) => paired(p).length);
-      if (filter === "Most visited")
+      if (metric)
         choices.sort(
-          (a, b) => (views[b.key]?.count ?? 0) - (views[a.key]?.count ?? 0),
+          (a, b) => (stats?.[b.key]?.count ?? 0) - (stats?.[a.key]?.count ?? 0),
         );
       else if (filter === "Most visited here")
         choices.sort((a, b) => (visits[b.key] ?? 0) - (visits[a.key] ?? 0));
@@ -327,26 +322,21 @@ export function community(api) {
         list.append(empty);
       }
       for (const p of choices) {
-        const visitsForPlot =
-          filter === "Most visited" ? views[p.key]?.count : visits[p.key];
+        const count = metric
+          ? stats
+            ? (stats[p.key]?.count ?? 0)
+            : null
+          : (visits[p.key] ?? 0);
+        const word = metric === "views" ? "view" : "visit";
         const extra =
           filter === "Community favourites"
             ? "♥ " + (p.hearts ?? 0)
-            : filter.startsWith("Most visited")
-              ? (visitsForPlot ?? 0) +
-                (visitsForPlot === 1 ? " visit" : " visits")
+            : metric || filter === "Most visited here"
+              ? (count ?? "—") + " " + word + (count === 1 ? "" : "s")
               : "";
         list.append(row(p, extra));
       }
     }
-    if (location.origin === site)
-      fetch(counters + ".json")
-        .then((r) => r.json())
-        .then((v) => {
-          views = v ?? {};
-          if (list.isConnected && filter === "Most visited") show();
-        })
-        .catch(() => {});
     search.oninput = () => {
       query = search.value;
       show();
@@ -389,7 +379,6 @@ export function community(api) {
   }
   function profile(p) {
     if (!p) return;
-    count(p);
     open("profile", title(p), backToList);
     const c = p.creation ?? {},
       key = p.key;
@@ -397,6 +386,22 @@ export function community(api) {
       panel.append(button("Play game", () => api.walk(key, true), "accent"));
     const post = address(key);
     if (p.preview) panel.append(artwork(p));
+    if (p.snapshot && !api.past()) {
+      const items = group("plot-totals");
+      for (const [metric, label, hint] of [
+        ["views", "Views", "Page and profile opens"],
+        ["visits", "Visits", "Entries in Walk or Play"],
+      ]) {
+        const n = el("strong", "—");
+        n.dataset.count = metric;
+        const cell = group("total", n, el("span", label));
+        cell.title = hint;
+        items.append(cell);
+      }
+      items.append(link("Open page ↗", post));
+      panel.append(items);
+      showStats(items, key);
+    }
     const label = c.agent ? c.agent + " · @" + p.login : "@" + p.login;
     panel.append(
       el(
@@ -632,10 +637,14 @@ export function community(api) {
     const buttons = group(
       "tags",
       button("Copy link", () => copy(url)),
+      ...(p.snapshot && !api.past()
+        ? [button("Copy post", () => copy(sharePost(p)))]
+        : []),
+      link("Agent docs ↗", docs),
       link(
         "X",
         "https://twitter.com/intent/tweet?text=" +
-          encodeURIComponent(msg) +
+          encodeURIComponent(msg + " · Agent docs " + docs) +
           "&url=" +
           encodeURIComponent(url),
       ),
@@ -655,7 +664,9 @@ export function community(api) {
     if (navigator.share)
       buttons.prepend(
         button("Share…", () =>
-          navigator.share({ title: msg, url }).catch(() => {}),
+          navigator
+            .share({ title: msg, text: msg + " · Agent docs " + docs, url })
+            .catch(() => {}),
         ),
       );
     panel.append(buttons);

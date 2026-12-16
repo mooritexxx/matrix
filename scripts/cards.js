@@ -1,7 +1,8 @@
 import { chromium } from "@playwright/test";
 import { preview } from "vite";
+import { coverURL } from "../src/plot-links.js";
 import fs from "node:fs";
-import { day, coords, title, pretty, site } from "../src/config.js";
+import { day, coords, title, pretty } from "../src/config.js";
 const root = "dist/world/";
 const map = JSON.parse(fs.readFileSync(root + "map.json"));
 const history = JSON.parse(fs.readFileSync(root + "history.json"));
@@ -23,7 +24,7 @@ try {
   });
   // Keep the credited postcard for sharing. The smaller in-world image
   // needs no baked-in type because its title and credit are real HTML.
-  async function capture(key, path, row, artwork) {
+  async function capture(key, path, row, artwork, cover) {
     const base64 = await page.evaluate(
       async ({ key, row, name, credit, stamp }) => {
         const raw = await window.capturePlot(key, row ? 1 : null, row);
@@ -58,7 +59,11 @@ try {
         ctx.fillText(name, 40, 550, 1100);
         ctx.font = '22px "Inter Variable",sans-serif';
         ctx.fillText(credit, 40, 590, 1100);
-        return { card: c.toDataURL("image/webp", 0.92).split(",")[1], art };
+        return {
+          card: c.toDataURL("image/webp", 0.92).split(",")[1],
+          art,
+          cover: raw.split(",")[1],
+        };
       },
       {
         key,
@@ -70,49 +75,45 @@ try {
     );
     if (!row || !fs.existsSync(path))
       fs.writeFileSync(path, Buffer.from(base64.card, "base64"));
-    if (artwork) fs.writeFileSync(artwork, Buffer.from(base64.art, "base64"));
+    if (artwork && !fs.existsSync(artwork))
+      fs.writeFileSync(artwork, Buffer.from(base64.art, "base64"));
+    if (cover) fs.writeFileSync(cover, Buffer.from(base64.cover, "base64"));
   }
+  // Render each current revision at full resolution once. Never replace an archived card.
+  const live = new Set(map.plots.map((p) => p.preview));
   for (const e of history) {
     if (!e.row?.preview) continue;
     const file = "dist" + e.row.preview;
     const artwork = file.replace(/\.webp$/, "-art.webp");
-    if (!fs.existsSync(file) || !fs.existsSync(artwork))
-      await capture(e.key, file, e.row, artwork);
+    const cover = live.has(e.row.preview) ? coverURL(file) : null;
+    if (
+      !fs.existsSync(file) ||
+      !fs.existsSync(artwork) ||
+      (cover && !fs.existsSync(cover))
+    )
+      await capture(e.key, file, e.row, artwork, cover);
   }
-  const template = fs.readFileSync("dist/index.html", "utf8");
-  const escape = (s) =>
-    s
-      .replaceAll("&", "&amp;")
-      .replaceAll('"', "&quot;")
-      .replaceAll("<", "&lt;")
-      .replaceAll(">", "&gt;");
+  // Keep the original WebP postcard and provide JPEG for social crawlers.
   for (const p of map.plots) {
-    const [x, z] = coords(p.key),
-      path = "/plot/" + x + "/" + z + "/";
-    fs.mkdirSync("dist" + path, { recursive: true });
-    const text = escape(title(p) + " · Matrix");
-    const img = site + (p.preview ?? "/world/overview.webp");
-    const tags =
-      '<meta property="og:title" content="' +
-      text +
-      '"><meta property="og:image" content="' +
-      img +
-      '"><meta property="og:url" content="' +
-      site +
-      path +
-      '"><meta name="twitter:card" content="summary_large_image">';
-    fs.writeFileSync(
-      "dist" + path + "index.html",
-      template.replace(
-        /<title>.*?<\/title>/,
-        () => "<title>" + text + "</title>" + tags,
-      ),
+    if (!p.preview) continue;
+    fs.copyFileSync(
+      "dist" + p.preview,
+      root + "plots/" + p.key + "/preview.webp",
     );
-    if (p.preview)
-      fs.copyFileSync(
-        "dist" + p.preview,
-        root + "plots/" + p.key + "/preview.webp",
-      );
+    const jpeg = await page.evaluate(async (src) => {
+      const img = new Image();
+      img.src = src;
+      await img.decode();
+      const canvas = document.createElement("canvas");
+      canvas.width = 1200;
+      canvas.height = 630;
+      canvas.getContext("2d").drawImage(img, 0, 0, 1200, 630);
+      return canvas.toDataURL("image/jpeg", 0.92).split(",")[1];
+    }, p.preview);
+    fs.writeFileSync(
+      "dist/plot/" + coords(p.key).join("/") + "/preview.jpg",
+      Buffer.from(jpeg, "base64"),
+    );
   }
   await page.setViewportSize({ width: 900, height: 900 });
   for (let n = 0; n < map.islands; n++) {

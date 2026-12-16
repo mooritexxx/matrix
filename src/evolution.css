@@ -1306,3 +1306,28 @@ body:has(#drawer:not([hidden])) #replay {
 #panel .announcement-links a:first-child:hover {
   background: #ffea98;
 }
+
+#panel .plot-totals {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  border-bottom: 1px solid #ffffff20;
+  margin: 4px 0 12px;
+  padding: 10px 0 14px;
+}
+.plot-totals .total {
+  display: grid;
+  gap: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.plot-totals strong {
+  font:
+    620 21px "Space Grotesk Variable",
+    sans-serif;
+  color: #f8fff9;
+  font-variant-numeric: tabular-nums;
+}
+.plot-totals a {
+  margin-left: auto;
+}

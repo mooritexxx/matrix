@@ -3,6 +3,7 @@ import "./evolution.css";
 import "./walk.css";
 import { questWorld } from "./quest-world";
 import { community } from "./community";
+import { walkIn } from "./plot-stats";
 import { title, day, island, islandName, locationKey, pretty } from "./config";
 import {
   ArrowRight,
@@ -142,6 +143,8 @@ async function main() {
     data = manifest.plots;
   const capture = new URLSearchParams(location.search).has("capture");
   const showQuests = capture ? null : questWorld(scene);
+  const directPlay =
+    !capture && new URLSearchParams(location.search).get("play") === "1";
   const directWalk =
     !capture && new URLSearchParams(location.search).get("walk") === "1";
   let welcome =
@@ -354,6 +357,8 @@ async function main() {
   }
   function walkURL(value) {
     const url = new URL(location.href);
+    url.searchParams.delete("play");
+    url.searchParams.delete("plot");
     if (value) url.searchParams.set("walk", "1");
     else url.searchParams.delete("walk");
     history.replaceState(null, "", url);
@@ -402,7 +407,10 @@ async function main() {
     camera,
     notify,
     clearKeys: () => held.clear(),
-    select: (key) => choose(globalKey(key), false),
+    select: (key) => {
+      choose(globalKey(key), false);
+      if (!historic) walkIn(claimed.get(current));
+    },
     visit: walkAt,
     scene,
     useStation: (object) =>
@@ -432,6 +440,7 @@ async function main() {
     walking = true;
     hover.visible = false;
     foot.enter(select.position, current, claimed, playing);
+    if (!historic) walkIn(claimed.get(current));
     controls.target.set(camera.position.x, 0, camera.position.z);
     resize();
     modes();
@@ -746,9 +755,17 @@ async function main() {
   } catch {
     choose("0_0");
   }
-  if (directWalk) walkAt(current);
+  if (directPlay && claimed.get(key)?.game && claimed.get(key)?.program)
+    walkAt(key, true);
+  else if (directWalk) walkAt(current);
   else if (welcome) welcomeMode(true);
-  else if (route && claimed.has(key)) $("detail").click();
+  else if (
+    (route ||
+      directPlay ||
+      new URLSearchParams(location.search).get("plot") === "1") &&
+    claimed.has(key)
+  )
+    $("detail").click();
   modes();
   let fixed = false;
   if (capture)

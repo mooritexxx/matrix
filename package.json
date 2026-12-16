@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node scripts/world.js && vite",
     "play": "node scripts/play.js",
-    "build": "node scripts/world.js && vite build",
+    "build": "node scripts/world.js && vite build && node scripts/plot-pages.js",
     "test": "node --test tests/*.test.js",
     "check": "node scripts/check.js",
     "preview": "vite preview",

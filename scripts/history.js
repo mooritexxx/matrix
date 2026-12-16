@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { writeActivity } from "./activity.js";
+import { address, shareImage, sharePost } from "../src/plot-links.js";
 import { readPlot } from "./assets.js";
 import { coords, day, island, birthday, radius, repo } from "../src/config.js";
 const originalSpire = "d468ad8d6535c001b3e636cbe156c3279748459d";
@@ -17,7 +18,7 @@ export async function publish(core, { dir, render, write }) {
   const files = fs.existsSync(".vault") ? fs.readdirSync(".vault") : [];
   for (const name of files)
     if (
-      /^(?:[0-9a-f]{24}\.(json|txt)|[0-9a-f]{40}_-?\d+_-?\d+(?:-art)?\.webp|day-\d+-\d+\.webp|first\.json)$/.test(
+      /^(?:[0-9a-f]{24}\.(json|txt)|[0-9a-f]{40}_-?\d+_-?\d+(?:-art|-cover)?\.webp|day-\d+-\d+\.webp|first\.json)$/.test(
         name,
       )
     )
@@ -175,6 +176,9 @@ export async function publish(core, { dir, render, write }) {
     const path = dir + "/plots/" + p.key;
     json(path + "/info.json", {
       ...p,
+      share: p.preview
+        ? { url: address(p.key), image: shareImage(p), text: sharePost(p) }
+        : undefined,
       state: state[p.key],
       bounds: [-50, 0, -50, 50, 256, 50],
     });

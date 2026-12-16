@@ -3,6 +3,7 @@ import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 const url = process.env.MATRIX_URL || "http://localhost:4173";
 const browser = await chromium.launch({
+  executablePath: process.env.MATRIX_CHROME,
   args: ["--enable-unsafe-swiftshader"],
 });
 try {
@@ -63,6 +64,7 @@ try {
   await p.click("#home");
   console.log("History, photo archive, comparison, walk and map verified");
   await p.goto(url + "/plot/0/0/");
+  await p.getByRole("link", { name: "Explore in 3D" }).click();
   await p.waitForSelector("#drawer:not([hidden])");
   await p.getByText("Share", { exact: true }).click();
   const download = p.waitForEvent("download");
