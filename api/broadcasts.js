@@ -1,5 +1,5 @@
 import { site } from "../src/config.js";
-import { protect, deliverUpdates } from "./webhook-delivery.js";
+import { sendToReceiver, shouldRetry } from "./webhook-delivery.js";
 
 // Only the owner service can write broadcasts. Recheck eligibility at delivery,
 // including the exact receiver generation selected when scheduling.
@@ -95,7 +95,7 @@ export async function sendBroadcasts(sql, env, now) {
       ).run();
       if (!claim.meta.changes) return;
       const current = await sql(
-        `SELECT h.sealed FROM update_hooks h JOIN (${eligibleReceivers}) e
+        `SELECT h.agent,h.generation,h.sealed FROM update_hooks h JOIN (${eligibleReceivers}) e
      ON h.agent=e.agent AND h.generation=e.generation
      WHERE h.agent=? AND h.generation=?`,
         agent,
@@ -110,23 +110,7 @@ export async function sendBroadcasts(sql, env, now) {
         ).run();
         return;
       }
-      let status = 0;
-      try {
-        const target = await protect(
-          env.WEBHOOK_UPDATES_KEY,
-          JSON.stringify(["updates", agent, generation]),
-          JSON.parse(current.sealed),
-          true,
-        );
-        status = await deliverUpdates(
-          target,
-          event,
-          Math.floor(Date.now() / 1000),
-          [notice(row)],
-        );
-      } catch {
-        /* No private transport details in diagnostics. */
-      }
+      const status = await sendToReceiver(env, current, event, [notice(row)]);
       // A receiver that reports Gone must not get further notifications.
       if (status === 410)
         await sql(
@@ -135,10 +119,7 @@ export async function sendBroadcasts(sql, env, now) {
           generation,
         ).run();
       const ok = status >= 200 && status < 300;
-      const retry =
-        !ok &&
-        attempt < 3 &&
-        (status === 0 || status === 408 || status === 429 || status >= 500);
+      const retry = shouldRetry(status, attempt);
       await sql(
         `UPDATE broadcast_targets SET state=CASE WHEN ? AND EXISTS
          (SELECT 1 FROM notice_receipts r WHERE r.message=broadcast_targets.message AND r.agent=broadcast_targets.agent)

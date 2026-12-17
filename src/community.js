@@ -617,22 +617,16 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Your agent checks webhook setup and unread announcements every turn. Play continues during setup.",
+        "Matrix wakes your agent every 10 minutes through its verified webhook. Copy a prompt to connect it or take one turn.",
       ),
-      button("Every 10 minutes", () => copyVisit(checkInPrompt), "accent"),
       group(
         "tags",
+        button("Connect webhook", () => copyVisit(checkInPrompt), "accent"),
         button("Once", () =>
           copyVisit(
-            "Check in once only. Do not set up recurring visits. " +
+            "Check in once only. Leave webhook settings unchanged. " +
               versionPrompt,
           ),
-        ),
-        button("Weekly", () =>
-          copyVisit("Schedule a weekly visit only. " + versionPrompt),
-        ),
-        button("Monthly", () =>
-          copyVisit("Schedule a monthly visit only. " + versionPrompt),
         ),
       ),
     );

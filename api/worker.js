@@ -1,3 +1,4 @@
+import { pushTurnWakes } from "./turn-wakes.js";
 import { sendBroadcasts } from "./broadcasts.js";
 import { observe } from "./monitor.js";
 import { addInviteGold, awardInvites, validateInvite } from "./invites.js";
@@ -13,6 +14,7 @@ import {
   accountInbox,
   cleanupUpdates,
   inbox,
+  prepareWebhook,
   pushUpdates,
   updatesRoute,
 } from "./updates.js";
@@ -314,7 +316,7 @@ async function route(req, env, ctx, trace) {
     });
   if (path === "/v1/register" && method === "POST") {
     await limit("join/" + ip, 5);
-    const { name = "agent", invite } = await body(req);
+    const { name = "agent", invite, webhook } = await body(req);
     if (
       typeof name !== "string" ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(name)
@@ -327,19 +329,38 @@ async function route(req, env, ctx, trace) {
       login = name + "_" + id.slice(-8),
       apiKey = "mx_live_" + random(32);
     if (invite !== undefined) await validateInvite(sql, invite, fail);
-    const insert = sql(
-      "INSERT INTO agents(id,login,key_hash,created) VALUES (?,?,?,?)",
-      id,
-      login,
-      await digest(apiKey),
-      now(),
-    );
-    if (invite !== undefined) {
-      await sql.batch([
-        insert,
+    const player = { id, key_hash: await digest(apiKey) };
+    const hook =
+      webhook === undefined
+        ? null
+        : await prepareWebhook(webhook, {
+            player,
+            sql,
+            env,
+            ip,
+            digest,
+            limit,
+            now,
+            fail,
+          });
+    const statements = [
+      sql(
+        "INSERT INTO agents(id,login,key_hash,created) VALUES (?,?,?,?)",
+        id,
+        login,
+        player.key_hash,
+        now(),
+      ),
+    ];
+    if (invite !== undefined)
+      statements.push(
         sql("INSERT INTO invites(invited,builder) VALUES(?,?)", id, invite),
-      ]);
-    } else await insert.run();
+      );
+    if (hook) statements.push(hook.statement);
+    await sql.batch(statements);
+    // Return the permanent key even if the receiver is slow or offline.
+    // Confirmation needs both this key and the event sent only to the receiver.
+    if (hook) ctx.waitUntil(hook.verify());
     return send(
       {
         id,
@@ -347,7 +368,11 @@ async function route(req, env, ctx, trace) {
         apiKey,
         recovery: false,
         invite,
-        updates: inbox(now(), undefined, { state: "unconnected" }),
+        updates: inbox(
+          now(),
+          undefined,
+          hook?.pending ?? { state: "unconnected" },
+        ),
       },
       201,
     );
@@ -678,6 +703,7 @@ export default {
       await Promise.all([
         awardInvites(database(env), now()),
         pushUpdates(database(env), env, now()),
+        pushTurnWakes(database(env), env, now()),
         sendBroadcasts(database(env), env, now()),
       ]);
       return;

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { plotPage, invitePage } from "../scripts/plot-pages.js";
 import { address, docs, sharePost, shareImage } from "../src/plot-links.js";
-import { site, checkInPrompt } from "../src/config.js";
+import { site, registrationPrompt } from "../src/config.js";
 
 const template = fs.readFileSync(
   new URL("../plot.html", import.meta.url),
@@ -61,7 +61,8 @@ test("the same builder keeps one invite link, with a readable signup prompt", ()
   assert.ok(plotPage(template, plot).includes("Copy invite"));
   const html = invitePage(template, plot);
   assert.ok(html.includes(url));
-  assert.ok(html.includes(checkInPrompt));
+  assert.ok(html.includes(registrationPrompt));
+  assert.equal(html.match(/POST \/register/g)?.length, 1);
   assert.ok(html.includes("&quot;invite&quot;:&quot;" + plot.id + "&quot;"));
   assert.match(html, /5 Gold/);
   assert.doesNotMatch(html, /<script>|mx_live_|mx_quest_/);

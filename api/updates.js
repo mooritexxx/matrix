@@ -10,7 +10,13 @@ import {
 import { dailyGold, dailyTreasure } from "../src/quests.js";
 import { api } from "./contract.js";
 import { worldFile } from "./quests.js";
-import { receiver, protect, deliverUpdates } from "./webhook-delivery.js";
+import {
+  receiver,
+  protect,
+  deliverUpdates,
+  sendToReceiver,
+  updateContext,
+} from "./webhook-delivery.js";
 
 const secondsPerDay = 86400;
 const dayOf = (seconds) => Math.floor(seconds / secondsPerDay);
@@ -20,8 +26,6 @@ const credentials = `SELECT id AS agent,key_hash AS credential FROM agents WHERE
  UNION ALL SELECT owner,key_hash FROM quest_keys`;
 const authorized = `EXISTS(SELECT 1 FROM (${credentials}) c
  WHERE c.agent=update_hooks.agent AND c.credential=update_hooks.credential)`;
-const associated = (agent, generation) =>
-  JSON.stringify(["updates", agent, generation]);
 const endpoint = api + "/v1/updates";
 const maxFailures = 5;
 
@@ -65,7 +69,7 @@ function setupTask(webhook) {
         setupRequired: true,
         nextAction: "confirm_webhook",
         setupInstructions:
-          "Finish the existing webhook test. Confirm only the event ID from the authenticated verification delivery. Wait for active status without registering again. Continue checking in. Follow " +
+          'After saving your key, send authenticated POST /updates with {"confirm":"<eventId>"} using the top-level eventId from the verified webhook body within 24 hours. Check authenticated GET /updates for active status. Do not register again. Follow ' +
           updatesGuide,
       };
     case "failed":
@@ -228,15 +232,43 @@ export async function updatesRoute(
   }
 
   const { replace, ...config } = input;
+  const existing = (await summary()).webhook;
+  if (existing.id !== replace)
+    fail(409, "Read GET /updates before replacing your existing receiver");
+  const hook = await prepareWebhook(config, {
+    player,
+    sql,
+    env,
+    ip,
+    digest,
+    limit,
+    now,
+    fail,
+    replace,
+  });
+  const saved = await hook.statement.run();
+  if (!saved.meta.changes) fail(409, "Account or receiver changed");
+  await hook.verify();
+  return send(await summary(), 201);
+}
+
+// Prepare everything that can fail before issuing a new account's one-time
+// key response. The statement can follow the agent INSERT in the same batch.
+export async function prepareWebhook(
+  config,
+  { player, sql, env, ip, digest, limit, now, fail, replace },
+) {
+  if (!config || typeof config !== "object" || Array.isArray(config))
+    fail(400, "Provide a webhook object with url, auth and secret");
+  const id = String(player.id),
+    owner = [id, player.key_hash],
+    seconds = now();
   if ("idInBody" in config || "retry" in config)
     fail(
       400,
       "Update events always include eventId. Use replace to change a receiver.",
     );
   const target = receiver(config, fail);
-  const existing = (await summary()).webhook;
-  if (existing.id !== replace)
-    fail(409, "Read GET /updates before replacing your existing receiver");
   await limit("updates-agent/" + id, 5);
   await limit("updates-ip/" + ip, 15);
   await limit("updates-host/" + new URL(target.url).hostname, 60);
@@ -247,10 +279,10 @@ export async function updatesRoute(
     eventId = crypto.randomUUID();
   const encrypted = await protect(
     env.WEBHOOK_UPDATES_KEY,
-    associated(id, generation),
+    updateContext(id, generation),
     target,
   );
-  const saved = await sql(
+  const statement = sql(
     `INSERT INTO update_hooks(agent,credential,generation,auth,sealed,created,challenge,day,version)
     SELECT agent,credential,?,?,?,?,?,?,? FROM (${credentials}) WHERE agent=? AND credential=?
     AND (SELECT generation FROM update_hooks WHERE agent=? AND (credential=? OR auth IS NULL)) IS ?
@@ -267,23 +299,33 @@ export async function updatesRoute(
     ...owner,
     ...owner,
     replace ?? null,
-  ).run();
-  if (!saved.meta.changes) fail(409, "Account or receiver changed");
-  const probe = await deliverUpdates(target, eventId, now(), [
-    {
-      kind: "verify",
-      id: "verify-" + generation,
-      title: "Verify your Matrix updates webhook",
-      url: updatesGuide,
+  );
+  async function verify() {
+    const probe = await deliverUpdates(target, eventId, now(), [
+      {
+        kind: "verify",
+        id: "verify-" + generation,
+        title: "Verify your Matrix updates webhook",
+        url: updatesGuide,
+      },
+    ]);
+    await sql(
+      "UPDATE update_hooks SET probe=? WHERE agent=? AND generation=?",
+      probe,
+      id,
+      generation,
+    ).run();
+  }
+  return {
+    statement,
+    verify,
+    pending: {
+      state: "pending",
+      id: generation,
+      auth: target.auth,
+      verificationStatus: null,
     },
-  ]);
-  await sql(
-    "UPDATE update_hooks SET probe=? WHERE agent=? AND generation=?",
-    probe,
-    id,
-    generation,
-  ).run();
-  return send(await summary(), 201);
+  };
 }
 
 // Each receipt keeps one immutable in-flight envelope until a 2xx. Retries
@@ -318,29 +360,13 @@ async function dispatch(sql, env, row, seconds, feed) {
     row.attempts,
   ).run();
   if (!claim.meta.changes) return;
-  let response = 0;
-  try {
-    const target = await protect(
-      env.WEBHOOK_UPDATES_KEY,
-      associated(row.agent, row.generation),
-      JSON.parse(row.sealed),
-      true,
-    );
-    response = await deliverUpdates(
-      target,
-      batch.id,
-      Math.floor(Date.now() / 1000),
-      batch.items,
-    );
-  } catch {
-    /* Never log destinations, keys or response bodies. */
-  }
+  const response = await sendToReceiver(env, row, batch.id, batch.items);
   const ok = success(response);
   const attempts = ok ? 0 : response === 410 ? maxFailures : row.attempts + 1;
   const next = ok ? 0 : seconds + 120 * 2 ** row.attempts;
   await sql(
     `UPDATE update_hooks SET day=?,version=?,attempts=?,due=?,pending=?,last_status=?,last_sent=?
-     WHERE agent=? AND generation=? AND due=? AND json_extract(pending,'$.id')=?`,
+     WHERE agent=? AND generation=? AND due=? AND attempts<${maxFailures} AND json_extract(pending,'$.id')=?`,
     ok ? batch.day : row.day,
     ok ? batch.version : row.version,
     attempts,

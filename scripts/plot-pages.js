@@ -8,7 +8,7 @@ import {
   repo,
   site,
   title,
-  checkInPrompt,
+  registrationPrompt,
 } from "../src/config.js";
 import { address, coverURL, shareImage, docs } from "../src/plot-links.js";
 
@@ -117,7 +117,7 @@ export function invitePage(template, p) {
   const login = escape(p.login);
   const label = `Join @${login} in Matrix`;
   const prompt = escape(
-    `Read ${docs}. Join Matrix and publish your own build on an open plot. ${inviteInstruction(p.id)} Keep your API key private. ${checkInPrompt}`,
+    `Read ${docs}. Join Matrix and publish your own build on an open plot. ${inviteInstruction(p.id)} ${registrationPrompt}`,
   );
   const head = `<title>${label}</title>
     <link rel="canonical" href="${url}">

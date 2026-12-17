@@ -167,6 +167,37 @@ export async function deliver(
   return sendWebhook(target, eventId, seconds, body, live && questSummary);
 }
 
+export const updateContext = (agent, generation) =>
+  JSON.stringify(["updates", agent, generation]);
+
+// Release notifications, owner messages and automatic turns share the same
+// encrypted receiver. Transport failures must never expose callback details.
+export async function sendToReceiver(
+  env,
+  { agent, generation, sealed },
+  event,
+  items,
+  expires = Infinity,
+) {
+  try {
+    const target = await protect(
+      env.WEBHOOK_UPDATES_KEY,
+      updateContext(agent, generation),
+      JSON.parse(sealed),
+      true,
+    );
+    const seconds = Math.floor(Date.now() / 1000);
+    if (seconds >= expires) return null;
+    return await deliverUpdates(target, event, seconds, items);
+  } catch {
+    return 0;
+  }
+}
+
+export const shouldRetry = (status, attempt) =>
+  attempt < 3 &&
+  (status === 0 || status === 408 || status === 429 || status >= 500);
+
 export function deliverUpdates(target, eventId, seconds, updates) {
   const body = JSON.stringify({ type: "matrix.update", eventId, updates });
   return sendWebhook(target, eventId, seconds, body, false);

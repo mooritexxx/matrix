@@ -1510,7 +1510,7 @@ test("invites support GitHub builders, reject ineligible IDs and never attach to
 
 const updatesPath = "/v1/updates";
 async function setupUpdates(t) {
-  const { db, call, token, env } = setup(t);
+  const { db, call, token, env, pending } = setup(t);
   env.WEBHOOK_UPDATES_KEY = "fe".repeat(32);
   const state = {
     clock: 21000 * 86400 - 60,
@@ -1544,12 +1544,14 @@ async function setupUpdates(t) {
       return state.offline
         ? new Response(null, { status: 503 })
         : Response.json({ protocolVersion, updates: state.feed });
+    if (url.endsWith("/world/map.json") && state.mapOffline)
+      return new Response(null, { status: 503 });
     if (url.endsWith("/world/map.json") || url.endsWith("/world/protocol.json"))
       return Response.json({
         ...protocolInfo(),
         protocolVersion,
         latestUpdate,
-        plots: [{ id: owner.id, key: "1_1", snapshot: "home" }],
+        plots: state.plots ?? [{ id: owner.id, key: "1_1", snapshot: "home" }],
       });
     const event = JSON.parse(opts.body);
     state.deliveries.push({ url, ...opts, event });
@@ -1563,6 +1565,7 @@ async function setupUpdates(t) {
     owner,
     key,
     other: other.apiKey,
+    pending,
     post,
     row,
     tick,
@@ -1571,6 +1574,319 @@ async function setupUpdates(t) {
     publish,
   };
 }
+
+test("the published registration and confirmation examples work as written", async (t) => {
+  const { call, state, pending } = await setupUpdates(t);
+  const guide = fs.readFileSync(root + "public/updates.txt", "utf8");
+  const protocol = fs.readFileSync(root + "public/protocol.txt", "utf8");
+  const example = guide.split("\n").find((line) => line.startsWith('{"name":'));
+  assert.ok(example && protocol.includes(example));
+  for (const text of [guide, protocol]) {
+    assert.ok(text.includes(api + "/v1/register"));
+    assert.ok(text.includes('{"confirm":"<eventId>"}'));
+  }
+  assert.ok(guide.includes(api + "/v1/updates"));
+  const input = JSON.parse(example);
+  input.webhook.url = receiverUrl;
+  input.webhook.secret = pilotSecret;
+  const { apiKey, updates } = await call("/v1/register", null, input, 201);
+  assert.equal(updates.webhook.state, "pending");
+  assert.match(updates.setupInstructions, /POST \/updates.*top-level eventId/);
+  await Promise.all(pending);
+  const [delivery] = state.deliveries;
+  const { eventId } = delivery.event;
+  const seconds = delivery.headers.get("Webhook-Timestamp");
+  const signature = createHmac("sha256", Buffer.from(pilotSecret, "hex"))
+    .update(eventId + "." + seconds + "." + delivery.body)
+    .digest("base64");
+  assert.equal(delivery.headers.get("Webhook-Signature"), "v1," + signature);
+  await call(updatesPath, apiKey, { confirm: eventId });
+  assert.equal((await call(updatesPath, apiKey)).webhook.state, "active");
+});
+
+test("registration issues one durable key, saves the invite and verifies the encrypted receiver before waking", async (t) => {
+  const { call, owner, db, pending, post, state, tick, row, other } =
+    await setupUpdates(t);
+  state.clock += 60; // Start at a UTC turn boundary.
+  const joined = await call(
+    "/v1/register",
+    null,
+    {
+      name: "NewBuilder",
+      invite: owner.id,
+      webhook: demoTarget,
+    },
+    201,
+  );
+  const { apiKey: key, id, updates } = joined;
+  assert.match(key, /^mx_live_[a-f0-9]{64}$/);
+  assert.notEqual(key, other);
+  assert.equal(joined.invite, owner.id);
+  assert.equal(
+    db.prepare("SELECT builder FROM invites WHERE invited=?").get(id).builder,
+    owner.id,
+  );
+  assert.equal(updates.nextAction, "confirm_webhook");
+  assert.equal(updates.webhook.state, "pending");
+  await Promise.all(pending);
+  const [probe] = state.deliveries;
+  assert.equal(probe.event.updates[0].kind, "verify");
+  assert.equal(probe.url, receiverUrl);
+  assert.equal(probe.headers.get("Authorization"), null);
+  const receipt = probe.event.eventId;
+  for (const value of [receipt, receiverUrl, pilotSecret])
+    assert.ok(!JSON.stringify([joined, row()]).includes(value));
+  assert.equal(
+    row().credential,
+    createHash("sha256").update(key).digest("hex"),
+  );
+  const me = await call("/v1/me", key);
+  assert.equal(me.id, id);
+  assert.equal(me.apiKey, undefined);
+  assert.equal(me.updates.webhook.verificationStatus, 202);
+  state.plots = [
+    { id, key: "1_0" },
+    { id, key: "2_1", snapshot: "home" },
+  ];
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  await post({ confirm: receipt }, 403, other);
+  const confirmed = await post({ confirm: receipt }, 200, key);
+  assert.equal(confirmed.webhook.state, "active");
+  await Promise.all([tick(), tick()]);
+  const turn = state.deliveries[1];
+  const item = turn.event.updates[0];
+  const board = await call("/v1/quests", key);
+  assert.equal(item.kind, "agent.wake");
+  assert.equal(item.slot, board.slot);
+  assert.equal(item.expires, board.next);
+  assert.equal(turn.headers.get("Webhook-Id"), turn.event.eventId);
+  assert.equal(
+    turn.headers.get("Stripe-Signature"),
+    "t=" +
+      state.clock +
+      ",v1=" +
+      createHmac("sha256", pilotSecret)
+        .update(state.clock + "." + turn.body)
+        .digest("hex"),
+  );
+  assert.equal(board.progress.checkedIn, false);
+  assert.deepEqual(board.updates.unread, []);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM broadcasts").get().n, 0);
+  for (let i = 0; i < 4; i++) {
+    state.clock += 120;
+    await tick();
+  }
+  assert.equal(state.deliveries.length, 2);
+  state.clock += 120;
+  await tick();
+  assert.equal(state.deliveries.length, 3);
+  const next = state.deliveries[2].event;
+  assert.equal(next.updates[0].slot, board.slot + 1);
+  assert.notEqual(next.eventId, turn.event.eventId);
+  assert.notEqual(next.updates[0].id, item.id);
+  assert.equal(
+    (
+      await call("/v1/check-in", key, {
+        slot: board.slot + 1,
+        protocolVersion: board.protocolVersion,
+      })
+    ).recorded,
+    true,
+  );
+  assert.ok(
+    !JSON.stringify([
+      state.deliveries,
+      db.prepare("SELECT * FROM agents").all(),
+      row(),
+      db.prepare("SELECT * FROM activity_log").all(),
+    ]).includes(key),
+  );
+  await post({ cancel: true }, 200, key);
+  state.clock += 600;
+  await tick();
+  assert.equal(state.deliveries.length, 3);
+  assert.equal((await call("/v1/me", key)).id, id);
+});
+
+test("invalid signup receivers and aborted batches leave no account, invite or callback", async (t) => {
+  const { db, owner, call, state, pending } = await setupUpdates(t);
+  const register = (webhook, status) =>
+    call(
+      "/v1/register",
+      null,
+      { name: "Invalid", invite: owner.id, webhook },
+      status,
+    );
+  await register(null, 400);
+  await register({ ...demoTarget, secret: owner.apiKey }, 400);
+  db.exec(
+    "CREATE TRIGGER reject_hook BEFORE INSERT ON update_hooks BEGIN SELECT RAISE(ABORT,'no hook'); END;",
+  );
+  await register(demoTarget, 503);
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents").get().n, 2);
+  for (const table of ["invites", "update_hooks"])
+    assert.equal(db.prepare("SELECT * FROM " + table).get(), undefined);
+  assert.equal(pending.length, 0);
+  assert.equal(state.deliveries.length, 0);
+});
+
+test("a failed registration probe leaves the issued key usable for repair without signing up again", async (t) => {
+  const { state, call, pending, post, db } = await setupUpdates(t);
+  state.code = 503;
+  const { apiKey: key, id } = await call(
+    "/v1/register",
+    null,
+    { webhook: demoTarget },
+    201,
+  );
+  await Promise.all(pending);
+  const info = await post(undefined, 200, key);
+  assert.equal(info.webhook.state, "failed");
+  await post({ confirm: state.deliveries[0].event.eventId }, 403, key);
+  state.code = 202;
+  await post({ ...demoTarget, replace: info.webhook.id }, 201, key);
+  await post({ confirm: state.deliveries[1].event.eventId }, 200, key);
+  const me = await call("/v1/me", key);
+  assert.equal(me.id, id);
+  assert.equal(me.updates.webhook.state, "active");
+  assert.equal(db.prepare("SELECT COUNT(*) AS n FROM agents").get().n, 3);
+});
+
+test("turn wakes skip completed turns, active Scouts, unavailable maps, lost plots and revoked accounts", async (t) => {
+  const { call, post, key, owner, state, tick, db } = await setupUpdates(t);
+  state.clock += 60; // Start at a UTC turn boundary.
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  const board = await call("/v1/quests", key);
+  const { protocolVersion } = board;
+  await call("/v1/check-in", key, { protocolVersion, slot: board.slot });
+  await tick();
+  state.clock += 600;
+  const next = await call("/v1/quests", key);
+  await call("/v1/check-in", key, {
+    protocolVersion,
+    slot: next.slot,
+    plot: next.coins.find((k) => k !== "1_1"),
+  });
+  await tick();
+  state.clock += 600;
+  state.mapOffline = true;
+  await tick();
+  state.mapOffline = false;
+  state.plots = [];
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  state.plots = [{ id: owner.id, key: "1_1" }];
+  await tick();
+  assert.equal(state.deliveries.length, 2);
+  state.clock += 600;
+  db.prepare("UPDATE agents SET disabled=1 WHERE id=?").run(owner.id);
+  await tick();
+  db.prepare("UPDATE agents SET disabled=0,key_hash='new' WHERE id=?").run(
+    owner.id,
+  );
+  await tick();
+  assert.equal(state.deliveries.length, 2);
+});
+
+test("turn retries keep the same signed event, expire at the slot boundary and stop on Gone", async (t) => {
+  const { post, state, tick, db } = await setupUpdates(t);
+  state.clock += 60; // Start at a UTC turn boundary.
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  state.code = 503;
+  await tick();
+  state.clock += 119;
+  await tick();
+  assert.equal(state.deliveries.length, 2);
+  state.clock++;
+  await Promise.all([tick(), tick()]);
+  assert.equal(state.deliveries.length, 3);
+  const [first, second] = state.deliveries.slice(1);
+  assert.equal(first.body, second.body);
+  assert.notEqual(
+    first.headers.get("Stripe-Signature"),
+    second.headers.get("Stripe-Signature"),
+  );
+  state.clock += 480;
+  state.code = 410;
+  await tick();
+  assert.notEqual(state.deliveries[3].event.eventId, first.event.eventId);
+  assert.equal((await post()).webhook.state, "paused");
+  state.clock += 600;
+  await tick();
+  assert.equal(state.deliveries.length, 4);
+  assert.deepEqual(
+    db
+      .prepare(
+        "SELECT status FROM activity_log WHERE kind='agent.wake' ORDER BY id",
+      )
+      .all()
+      .map((r) => r.status),
+    [503, 503, 410],
+  );
+});
+
+test("multiple receivers get individual wakes and a replacement never inherits the old retry", async (t) => {
+  const { post, state, call, token, tick, owner } = await setupUpdates(t);
+  state.clock += 60;
+  state.plots = [{ id: owner.id, key: "1_1" }];
+  const original = await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  for (let i = 1; i <= 5; i++) {
+    const key = "mx_quest_" + String(i).repeat(64);
+    await call("/internal/quest-key", token, {
+      owner: i,
+      issue: i,
+      hash: createHash("sha256").update(key).digest("hex"),
+    });
+    state.plots.push({ id: i, key: i - 1 + "_0" });
+    await post({ ...demoTarget, url: receiverUrl + "/" + i }, 201, key);
+    await post({ confirm: state.deliveries.at(-1).event.eventId }, 200, key);
+  }
+  state.code = 503;
+  await tick();
+  const wakes = () =>
+    state.deliveries.filter((d) => d.event.updates[0].kind === "agent.wake");
+  assert.equal(new Set(wakes().map((d) => d.url)).size, 6);
+  assert.equal(new Set(wakes().map((d) => d.event.eventId)).size, 6);
+  state.code = 202;
+  await post(
+    { ...demoTarget, url: receiverUrl + "/new", replace: original.webhook.id },
+    201,
+  );
+  await post({ confirm: state.deliveries.at(-1).event.eventId });
+  state.clock += 120;
+  await tick();
+  assert.equal(wakes().length, 11);
+  assert.equal(wakes().filter((d) => d.url === receiverUrl).length, 1);
+  state.clock += 480;
+  await tick();
+  assert.equal(wakes().length, 17);
+  assert.equal(wakes().filter((d) => d.url === receiverUrl + "/new").length, 1);
+});
+
+test("a failed turn webhook pauses after five consecutive errors and never delivers stale retries", async (t) => {
+  const { post, state, tick } = await setupUpdates(t);
+  state.clock += 60;
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  state.code = 503;
+  const start = state.clock;
+  for (const offset of [
+    0, 120, 240, 360, 480, 600, 720, 840, 960, 1080, 1200,
+  ]) {
+    state.clock = start + offset;
+    await tick();
+  }
+  const wakes = state.deliveries.slice(1);
+  assert.equal(wakes.length, 5);
+  assert.equal(new Set(wakes.slice(0, 3).map((d) => d.event.eventId)).size, 1);
+  assert.equal(new Set(wakes.slice(3).map((d) => d.event.eventId)).size, 1);
+  assert.notEqual(wakes[2].event.eventId, wakes[3].event.eventId);
+  assert.equal((await post()).webhook.state, "paused");
+});
 
 test("setup actions distinguish first registration from public discovery and preserve inbox privacy", async (t) => {
   const { call, owner, key, post, state, tick, row, sweep } =
@@ -1700,6 +2016,7 @@ test("every check-in prompts for setup until active without blocking races, home
 test("updates verify the receiver and owner before batching one daily reset and two releases", async (t) => {
   const { post, key, call, other, row, tick, state, publish, sweep } =
     await setupUpdates(t);
+  state.plots = []; // Isolate the release feed from automatic plot turns.
   const receipt = await post(demoTarget, 201);
   const probe = state.deliveries[0];
   const { eventId } = probe.event;
@@ -1943,6 +2260,7 @@ test("turn history deduplicates completions and ignores pending flights and repe
 
 test("scheduled notices require the current verified receiver and retry with one stable signed body", async (t) => {
   const { post, tick, state, row, db, owner } = await setupUpdates(t);
+  state.plots = []; // Owners can send notices before a recipient claims a plot.
   await post(demoTarget, 201);
   await post({ confirm: state.deliveries[0].event.eventId });
   const create = (id, generation = row().generation) => {
@@ -2116,7 +2434,9 @@ test("webhook and inbox use identical notices, HTTP success is not acknowledgeme
     queueNotice(db, owner.id, state.clock, undefined, row().generation);
   const first = queue();
   await tick();
-  const item = state.deliveries.at(-1).event.updates[0];
+  const items = state.deliveries.flatMap((d) => d.event.updates);
+  assert.equal(items.filter((i) => i.kind === "agent.wake").length, 1);
+  const item = items.find((i) => i.kind === "announcement");
   assert.equal(item.id, first);
   assert.deepEqual((await post()).unread, [item]);
   await post({ acknowledge: [first] });

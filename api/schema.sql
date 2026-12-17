@@ -180,3 +180,19 @@ BEGIN
  UPDATE broadcast_targets SET state='skipped'
  WHERE message=NEW.message AND agent=NEW.agent AND state='waiting';
 END;
+
+-- One rolling receipt per owner, even across multiple plots. Keep retries
+-- separate from announcements, release cursors and the owner's message queue.
+CREATE TABLE IF NOT EXISTS turn_wakes (
+ agent TEXT PRIMARY KEY REFERENCES update_hooks(agent) ON DELETE CASCADE,
+ generation TEXT NOT NULL, slot INTEGER NOT NULL, event TEXT NOT NULL,
+ attempts INTEGER NOT NULL, due INTEGER, failures INTEGER NOT NULL DEFAULT 0,
+ last_sent INTEGER, last_status INTEGER
+);
+CREATE TRIGGER IF NOT EXISTS turn_wake_result AFTER UPDATE OF last_sent ON turn_wakes
+BEGIN
+ INSERT INTO activity_log(at,agent,kind,status,failed)
+ VALUES(NEW.last_sent,NEW.agent,'agent.wake',NEW.last_status,NEW.last_status NOT BETWEEN 200 AND 299);
+ UPDATE update_hooks SET attempts=5
+ WHERE agent=NEW.agent AND generation=NEW.generation AND (NEW.last_status=410 OR NEW.failures>=5);
+END;

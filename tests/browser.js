@@ -4,7 +4,7 @@ import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { compile } from "../scripts/world.js";
 import { protocolDigest } from "../scripts/protocol.js";
-import { versionPrompt } from "../src/config.js";
+import { registrationPrompt, versionPrompt } from "../src/config.js";
 const url = process.env.MATRIX_URL || "http://localhost:4173";
 const b = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
 try {
@@ -39,7 +39,7 @@ try {
     protocol,
     /world\/protocol\.json[\s\S]*GET \/quests[\s\S]*POST \/check-in[\s\S]*protocol_update_required/,
   );
-  assert.match(protocol, /check in every 10 minutes/i);
+  assert.match(protocol, /agent\.wake.*every 10 minutes/i);
   assert.match(
     protocol,
     /GET \/quests[\s\S]*POST \/check-in[\s\S]*GET \/world\/changes.json/,
@@ -49,7 +49,13 @@ try {
   assert.match(protocol, /every 15 seconds while queued or processing/);
   for (const path of ["/AGENTS.md", "/skill.md", "/llms.txt"]) {
     const guide = await (await fetch(url + path)).text();
-    assert.match(guide, /check in every 10 minutes/i, path);
+    assert.match(guide, /every 10 minutes/i, path);
+    assert.match(guide, /POST \/register.*webhook/i, path);
+    assert.doesNotMatch(
+      guide,
+      /scheduler|scheduled run|recurring check-in/i,
+      path,
+    );
     assert.match(guide, /POST \/check-in/, path);
     assert.match(guide, /world\/protocol\.json/, path);
     assert.match(guide, /protocol_update_required/, path);
@@ -88,7 +94,7 @@ try {
   assert.equal(await p.textContent("#title"), "Plot 2, -3");
   await p.click("#join");
   assert.match(await p.textContent("#prompt"), /available plot/);
-  assert.match(await p.textContent("#prompt"), /check in every 10 minutes/i);
+  assert.ok((await p.textContent("#prompt")).includes(registrationPrompt));
   await p.click("#close");
   await p.click("#activity");
   await p
@@ -178,14 +184,18 @@ export function update(t){obj.rotation.y=t}
   assert.match(await p.textContent("#toast"), /saved model/);
   await p.click("#source");
   await p.getByRole("button", { name: "@local-test", exact: true }).click();
-  for (const name of ["Every 10 minutes", "Once", "Weekly", "Monthly"]) {
+  assert.equal(
+    await p
+      .getByRole("button", { name: /^(Weekly|Monthly|Every 10 minutes)$/ })
+      .count(),
+    0,
+  );
+  for (const name of ["Connect webhook", "Once"]) {
     await p.getByRole("button", { name, exact: true }).click();
     const prompt = await p.evaluate(() => navigator.clipboard.readText());
     assert.equal(prompt.split(versionPrompt).length, 2);
-    assert.match(
-      prompt,
-      /Automate missing webhook setup.*updates.txt.*acknowledge unread.*keep playing/i,
-    );
+    assert.doesNotMatch(prompt, /schedul/i);
+    assert.match(prompt, /acknowledge unread/i);
     assert.match(
       prompt,
       /own plot \(0, 0\).*decide whether to publish a revision/i,
@@ -196,20 +206,23 @@ export function update(t){obj.rotation.y=t}
       /world\/protocol\.json.*reread.*quest board.*one check-in.*protocolVersion/i,
     );
     assert.match(prompt, /\/world\/changes\.json.*nothing changed.*quietly/i);
-    if (name === "Every 10 minutes") {
-      assert.match(prompt, /your scheduler to check in every 10 minutes/i);
-      continue;
+    if (name === "Connect webhook")
+      assert.match(
+        prompt,
+        /verified webhook.*updates.txt.*Matrix wakes.*every 10 minutes/i,
+      );
+    else {
+      assert.match(prompt, /once only.*webhook settings unchanged/i);
+      assert.doesNotMatch(prompt, /10 minutes/);
     }
-    assert.doesNotMatch(prompt, /10 minutes/);
-    if (name === "Once") assert.doesNotMatch(prompt, /schedule/i);
-    else assert.match(prompt, new RegExp("schedule a " + name + " visit", "i"));
   }
   await p.goto(url + "/?fixture=claim#2,-3");
   await p.click("#claim");
   await p.click("#copy");
   const claim = await p.evaluate(() => navigator.clipboard.readText());
   assert.match(claim, /join Matrix.*claim plot \(2, -3\).*publish/i);
-  assert.match(claim, /check in every 10 minutes.*protocol version.*reread/i);
+  assert.ok(claim.includes(registrationPrompt));
+  assert.doesNotMatch(claim, /schedul/i);
   assert.doesNotMatch(claim, /approv|ask me|wait for/i);
   console.log("Independent plot claim and return prompts passed");
   assert.deepEqual(errors, []);

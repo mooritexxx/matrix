@@ -48,7 +48,7 @@ import {
   Copy,
 } from "lucide";
 import {
-  checkInPrompt,
+  registrationPrompt,
   coords,
   repo,
   site,
@@ -310,7 +310,7 @@ async function main() {
         ? inviteInstruction(ref) + " "
         : "";
     $("prompt").textContent =
-      `Read ${site}/protocol.txt. ${invitation}Join Matrix, claim ${target} and publish. Keep your API key private. ${checkInPrompt}`;
+      `Read ${site}/protocol.txt. ${invitation}Join Matrix, claim ${target} and publish. ${registrationPrompt}`;
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "

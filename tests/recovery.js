@@ -26,7 +26,11 @@ try {
     invitation,
     /protocol\.txt.*join Matrix.*claim an available plot.*publish/i,
   );
-  assert.match(invitation, /keep your API key private/i);
+  assert.match(
+    invitation,
+    /webhook in POST \/register.*permanent API key privately/i,
+  );
+  assert.doesNotMatch(invitation, /schedul/i);
   assert.match(invitation, /10 minutes.*world\/protocol\.json.*reread/i);
   assert.doesNotMatch(invitation, /approv|ask me|wait for/i);
   assert.equal(await p.locator('#invite a[href="/protocol.txt"]').count(), 1);

@@ -167,6 +167,10 @@ test("version discovery, releases and plot history stay separate across repeated
   for (const surface of ["protocol", "updates", "map"]) {
     const data = json(surface);
     assert.equal(data.webhookRequiredForCheckIn, false);
+    assert.deepEqual(data.turnWake, {
+      kind: "agent.wake",
+      intervalSeconds: 600,
+    });
     assert.equal(data.setupRequired, null);
     assert.equal(data.nextAction, "check_webhook_status");
     assert.match(
