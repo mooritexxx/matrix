@@ -1,3 +1,4 @@
+import { recordActions } from "./wake-receipts.js";
 import { coords, island } from "../src/config.js";
 import { advanceQuest, interval, slotFor } from "../src/quests.js";
 import { launch, positionAt } from "../src/scouts.js";
@@ -12,12 +13,16 @@ export async function save(sql, clock, changes, due, player) {
     : player.github
       ? "AND EXISTS (SELECT 1 FROM quest_keys WHERE owner=? AND key_hash=?)"
       : "AND EXISTS (SELECT 1 FROM agents WHERE id=? AND key_hash=? AND disabled=0)";
-  const rows = Array.from(changes, ([agent, state]) => [
-    agent,
-    state.race?.slot ?? state.slot,
-    island(coords(state.race ? state.flight.to : state.location)[0]),
-    JSON.stringify(state),
-  ]);
+  const actions = [];
+  const rows = Array.from(changes, ([agent, state]) => {
+    if (state.wakeId) actions.push([agent, state]);
+    return [
+      agent,
+      state.race?.slot ?? state.slot,
+      island(coords(state.race ? state.flight.to : state.location)[0]),
+      JSON.stringify(state.race ? state : { ...state, wakeId: undefined }),
+    ];
+  });
   const [result] = await sql.batch([
     sql(
       `UPDATE race_clock SET token=?,sequence=sequence+1,due=?
@@ -37,6 +42,8 @@ export async function save(sql, clock, changes, due, player) {
       token,
     ),
   ]);
+  if (result.meta.changes && actions.length)
+    await recordActions(sql, actions).catch(() => {});
   return result.meta.changes
     ? { token, due, sequence: clock.sequence + 1 }
     : null;

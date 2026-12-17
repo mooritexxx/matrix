@@ -1,5 +1,5 @@
 import { site } from "../src/config.js";
-import { sendToReceiver, shouldRetry } from "./webhook-delivery.js";
+import { shouldRetry } from "./webhook-delivery.js";
 
 // Only the owner service can write broadcasts. Recheck eligibility at delivery,
 // including the exact receiver generation selected when scheduling.
@@ -71,68 +71,62 @@ export async function acknowledgeNotices(sql, player, ids, seconds, fail) {
   ).run();
 }
 
-export async function sendBroadcasts(sql, env, now) {
+// Each owner item keeps its own delivery status, retry budget and inbox ID.
+// Claim all due rows for this exact registration in one statement.
+export async function claimBroadcasts(sql, receiver, now) {
+  const { agent, generation } = receiver;
   const { results } = await sql(
-    `SELECT t.message,t.agent,t.event,t.generation,t.attempts,
-    b.title,b.description,b.kind,b.topic,b.scheduled
-    FROM broadcast_targets t JOIN broadcasts b ON t.message=b.id
-    WHERE t.state IN ('waiting','sending') AND t.due<=? AND b.cancelled IS NULL
-    ORDER BY t.due,t.message,t.agent LIMIT 4`,
+    `UPDATE broadcast_targets SET state='sending',due=?,attempts=attempts+1
+      WHERE agent=? AND generation=? AND state IN ('waiting','sending') AND due<=?
+        AND EXISTS (SELECT 1 FROM broadcasts b WHERE b.id=message AND b.cancelled IS NULL)
+      RETURNING message,event,attempts`,
+    now + 180,
+    agent,
+    generation,
     now,
   ).all();
-  await Promise.all(
-    results.map(async (row) => {
-      const { message, agent, generation, event } = row;
-      const claim = await sql(
-        `UPDATE broadcast_targets SET state='sending',due=?,attempts=attempts+1
-     WHERE event=? AND attempts=? AND state IN ('waiting','sending') AND due<=?
-     AND EXISTS (SELECT 1 FROM broadcasts WHERE id=? AND cancelled IS NULL)`,
-        now + 180,
-        event,
-        row.attempts,
-        now,
-        message,
-      ).run();
-      if (!claim.meta.changes) return;
-      const current = await sql(
-        `SELECT h.agent,h.generation,h.sealed FROM update_hooks h JOIN (${eligibleReceivers}) e
-     ON h.agent=e.agent AND h.generation=e.generation
-     WHERE h.agent=? AND h.generation=?`,
-        agent,
-        generation,
-      ).first();
-      const attempt = row.attempts + 1;
-      if (!current) {
-        await sql(
-          "UPDATE broadcast_targets SET state='skipped' WHERE event=? AND attempts=?",
-          event,
-          attempt,
-        ).run();
-        return;
-      }
-      const status = await sendToReceiver(env, current, event, [notice(row)]);
-      // A receiver that reports Gone must not get further notifications.
-      if (status === 410)
-        await sql(
-          "UPDATE update_hooks SET attempts=5 WHERE agent=? AND generation=? AND attempts<5",
-          agent,
-          generation,
-        ).run();
-      const ok = status >= 200 && status < 300;
-      const retry = shouldRetry(status, attempt);
-      await sql(
-        `UPDATE broadcast_targets SET state=CASE WHEN ? AND EXISTS
+  if (!results.length) return [];
+  const targets = new Map(results.map((t) => [t.message, t]));
+  const { results: rows } = await sql(
+    `SELECT id AS message,kind,topic,title,description,scheduled FROM broadcasts
+       WHERE id IN (SELECT value FROM json_each(?)) ORDER BY scheduled,created,id`,
+    JSON.stringify([...targets.keys()]),
+  ).all();
+  return rows.map((row) => {
+    const { event, attempts } = targets.get(row.message);
+    const item = notice(row);
+    if (item.kind === "agent.sync")
+      Object.assign(item, { wakeId: event, source: "sync" });
+    return {
+      item,
+      scheduled: row.scheduled,
+      finish(status, expires = Infinity) {
+        if (status === null)
+          return sql(
+            "UPDATE broadcast_targets SET state='skipped',attempts=attempts-1 WHERE event=? AND attempts=? AND state='sending'",
+            event,
+            attempts,
+          );
+        const next = now + 120 * 2 ** (attempts - 1);
+        const retry = shouldRetry(status, attempts) && next < expires;
+        return sql(
+          `UPDATE broadcast_targets SET state=CASE WHEN ? AND EXISTS
          (SELECT 1 FROM notice_receipts r WHERE r.message=broadcast_targets.message AND r.agent=broadcast_targets.agent)
          THEN 'skipped' ELSE ? END,last_status=?,last_sent=?,due=?
-     WHERE event=? AND attempts=? AND state='sending'`,
-        Number(retry),
-        ok ? "delivered" : retry ? "waiting" : "failed",
-        status,
-        now,
-        now + 120 * 2 ** row.attempts,
-        event,
-        attempt,
-      ).run();
-    }),
-  );
+         WHERE event=? AND attempts=? AND state='sending'`,
+          Number(retry),
+          status >= 200 && status < 300
+            ? "delivered"
+            : retry
+              ? "waiting"
+              : "failed",
+          status,
+          now,
+          next,
+          event,
+          attempts,
+        );
+      },
+    };
+  });
 }

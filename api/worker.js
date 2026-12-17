@@ -1,5 +1,4 @@
-import { pushTurnWakes } from "./turn-wakes.js";
-import { sendBroadcasts } from "./broadcasts.js";
+import { pushBatches } from "./deliveries.js";
 import { observe } from "./monitor.js";
 import { addInviteGold, awardInvites, validateInvite } from "./invites.js";
 import { settle } from "./races.js";
@@ -15,7 +14,6 @@ import {
   cleanupUpdates,
   inbox,
   prepareWebhook,
-  pushUpdates,
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
@@ -702,15 +700,16 @@ export default {
       await settle(database(env), Date.now() / 1000);
       await Promise.all([
         awardInvites(database(env), now()),
-        pushUpdates(database(env), env, now()),
-        pushTurnWakes(database(env), env, now()),
-        sendBroadcasts(database(env), env, now()),
+        pushBatches(database(env), env, now()),
       ]);
       return;
     }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
       cleanupUpdates(database(env), now()),
+      env.DB.prepare("DELETE FROM wake_runs WHERE created < ?").bind(
+        now() - 30 * 86400,
+      ),
       env.DB.prepare("DELETE FROM activity_log WHERE at < ?").bind(
         now() - 30 * 86400,
       ),

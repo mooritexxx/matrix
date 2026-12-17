@@ -329,6 +329,13 @@ export async function checkIn(sql, agent, data, fail) {
             }
           : null;
     }
+    // Only a newly accepted request carries attribution, never a replay.
+    delete state.wakeId;
+    if (
+      typeof data.wakeId === "string" &&
+      /^[a-f0-9-]{32,36}$/.test(data.wakeId)
+    )
+      state.wakeId = data.wakeId;
     if (await save(sql, clock, [[id, state]], due, agent))
       return result(state, !pickup, seconds);
   }

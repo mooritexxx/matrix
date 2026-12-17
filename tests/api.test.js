@@ -2258,7 +2258,7 @@ test("turn history deduplicates completions and ignores pending flights and repe
   );
 });
 
-test("scheduled notices require the current verified receiver and retry with one stable signed body", async (t) => {
+test("scheduled notices keep their item ID when a daily reset joins the retry", async (t) => {
   const { post, tick, state, row, db, owner } = await setupUpdates(t);
   state.plots = []; // Owners can send notices before a recipient claims a plot.
   await post(demoTarget, 201);
@@ -2289,11 +2289,16 @@ test("scheduled notices require the current verified receiver and retry with one
   state.clock += 120;
   state.code = 200;
   await tick();
-  const notices = state.deliveries.filter(
-    (d) => d.event.updates[0].kind === "announcement",
+  const notices = state.deliveries.filter((d) =>
+    d.event.updates.some((item) => item.kind === "announcement"),
   );
   assert.equal(notices.length, 2);
-  assert.equal(notices[1].body, request.body);
+  assert.deepEqual(
+    notices[1].event.updates.map((i) => i.kind),
+    ["quests.daily_reset", "announcement"],
+  );
+  assert.deepEqual(notices[1].event.updates[1], request.event.updates[0]);
+  assert.notEqual(notices[1].event.eventId, request.event.eventId);
   assert.notEqual(
     notices[1].headers.get("Stripe-Signature"),
     request.headers.get("Stripe-Signature"),
@@ -2532,4 +2537,234 @@ test("home turns and Scout launches work in every webhook state and during a set
       }
     }
   }
+});
+
+test("a single signed call combines every due item and keeps processing independent of play", async (t) => {
+  const { db, owner, key, post, state, tick, row, publish, call, other } =
+    await setupUpdates(t);
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  state.clock += 60;
+  publish("protocol.updated");
+  publish("game.updated");
+  const queue = (kind) =>
+    queueNotice(db, owner.id, state.clock, undefined, row().generation, kind);
+  const first = queue("announcement"),
+    second = queue("announcement");
+  queue("webhook.test");
+  queue("agent.wake");
+  queue("agent.sync");
+  await Promise.all([tick(), tick()]);
+  assert.equal(state.deliveries.length, 2);
+  const { event, body, headers } = state.deliveries[1];
+  assert.deepEqual(
+    event.updates.map((i) => i.kind).sort(),
+    [
+      "quests.daily_reset",
+      "game.updated",
+      "protocol.updated",
+      "announcement",
+      "announcement",
+      "webhook.test",
+      "agent.wake",
+      "agent.sync",
+    ].sort(),
+  );
+  assert.equal(
+    headers.get("Stripe-Signature"),
+    "t=" +
+      state.clock +
+      ",v1=" +
+      createHmac("sha256", pilotSecret)
+        .update(state.clock + "." + body)
+        .digest("hex"),
+  );
+  const turn = event.updates.find((i) => i.kind === "agent.wake"),
+    sync = event.updates.find((i) => i.kind === "agent.sync");
+  assert.equal(turn.source, "manual");
+  assert.equal(turn.objective, "treasure");
+  assert.equal(turn.stats.remaining, 10);
+  assert.equal(
+    turn.dailyReview,
+    new Date(state.clock * 1000).toISOString().slice(0, 10),
+  );
+  assert.match(turn.description, /backup coins/);
+  const run = (id) => db.prepare("SELECT * FROM wake_runs WHERE id=?").get(id);
+  const report = (id, status, reason) => ({ wake: { id, status, reason } });
+  assert.equal(run(turn.wakeId).processed, null);
+  await post(report(turn.wakeId, "processed"), 404, other);
+  await post(report(event.eventId, "processed"), 404);
+  await post(report(turn.wakeId, "completed"), 400);
+  await post(report(turn.wakeId, "skipped", "private content"), 400);
+  await post(report(sync.wakeId, "processed"));
+  await post(report(turn.wakeId, "processed"));
+  assert.equal(run(turn.wakeId).processed, state.clock);
+  assert.equal((await post()).unread.length, 2);
+  await post({ acknowledge: [first, second] });
+  const board = await call("/v1/quests", key);
+  const result = await call("/v1/check-in", key, {
+    slot: board.slot,
+    protocolVersion: board.protocolVersion,
+    wakeId: turn.wakeId,
+    plot: board.coins.find((k) => k !== "1_1"),
+  });
+  assert.equal(result.pending, true);
+  assert.equal(run(turn.wakeId).completed, null);
+  state.clock += 50;
+  assert.equal((await call("/v1/quests", key)).progress.checkedIn, true);
+  assert.equal(run(turn.wakeId).completed, state.clock);
+  assert.equal(run(turn.wakeId).gold, 1);
+  assert.equal(
+    (await post(report(turn.wakeId, "skipped", "duplicate"))).status,
+    "processed",
+  );
+  assert.equal(run(turn.wakeId).reason, null);
+  assert.equal(run(sync.wakeId).completed, null);
+  assert.ok(
+    !JSON.stringify(await call("/v1/quests?agent=" + owner.id)).includes(
+      turn.wakeId,
+    ),
+  );
+  queue("agent.wake");
+  queue("agent.sync");
+  await tick();
+  assert.deepEqual(
+    state.deliveries.at(-1).event.updates.map((i) => i.kind),
+    ["agent.sync"],
+  );
+  assert.equal(
+    db
+      .prepare(
+        "SELECT COUNT(*) AS n FROM broadcast_targets WHERE state='skipped'",
+      )
+      .get().n,
+    1,
+  );
+  state.clock += 600;
+  await tick();
+  const next = state.deliveries.at(-1).event.updates[0];
+  assert.equal(next.source, "automatic");
+  assert.equal((await post()).webhook.lastDelivery, state.clock);
+  assert.equal(next.dailyReview, undefined);
+  assert.equal(next.stats.treasure, 1);
+  await post(report(next.wakeId, "skipped", "permission"));
+  await post(report(next.wakeId, "processed"));
+  assert.equal(run(next.wakeId).result, "skipped");
+  assert.equal(run(next.wakeId).reason, "permission");
+  const input = { slot: next.slot, protocolVersion: board.protocolVersion };
+  assert.ok((await call("/v1/check-in", key, input)).recorded);
+  await call("/v1/check-in", key, { ...input, wakeId: next.wakeId });
+  assert.equal(run(next.wakeId).completed, null);
+});
+test("grouped retries drop acknowledged notices and expired turns without losing other items", async (t) => {
+  const { db, owner, post, state, tick, row } = await setupUpdates(t);
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  const first = queueNotice(
+    db,
+    owner.id,
+    state.clock,
+    undefined,
+    row().generation,
+  );
+  const second = queueNotice(
+    db,
+    owner.id,
+    state.clock,
+    undefined,
+    row().generation,
+  );
+  state.code = 503;
+  await tick();
+  const failed = state.deliveries.at(-1).event;
+  assert.equal(failed.updates.length, 3);
+  await post({ acknowledge: [first] });
+  state.code = 202;
+  state.clock += 120;
+  await tick();
+  const sent = state.deliveries.at(-1).event;
+  assert.equal(state.deliveries.length, 3);
+  assert.deepEqual(
+    sent.updates.map((i) => i.kind),
+    ["quests.daily_reset", "announcement", "agent.wake"],
+  );
+  assert.equal(sent.updates[1].id, second);
+  assert.notEqual(sent.updates[2].slot, failed.updates.at(-1).slot);
+  assert.equal((await post()).unread.length, 1);
+  assert.equal(row().pending, null);
+});
+
+test("personalized briefs honor daily caps, invite Gold, a new day and missing Scouts", async (t) => {
+  const { db, owner, post, state, tick, key, call, other } =
+    await setupUpdates(t);
+  state.clock += 60;
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  const guest = await call("/v1/me", other);
+  db.prepare("INSERT INTO invites VALUES(?,?,'sha',?,5)").run(
+    guest.id,
+    owner.id,
+    state.clock,
+  );
+  const stats = {
+    gold: 14,
+    goldToday: 10,
+    day: Math.floor(state.clock / 86400),
+    treasureToday: 2,
+    treasure: ["1_0", "0_0", "0_1", "2_2"],
+    collected: [],
+  };
+  db.prepare(
+    "INSERT INTO quest_progress(agent,slot,zone,state) VALUES(?,0,0,?)",
+  ).run(owner.id, JSON.stringify(stats));
+  await tick();
+  const wake = () => state.deliveries.at(-1).event.updates.at(-1);
+  assert.equal(wake().stats.gold, 19);
+  assert.equal(wake().stats.remaining, 6);
+  assert.equal(wake().objective, "home");
+  assert.doesNotMatch(wake().description, /Send your Scout/);
+  const input = {
+    slot: wake().slot,
+    protocolVersion: state.feed.at(-1).protocolVersion,
+    wakeId: wake().wakeId,
+  };
+  await call("/v1/check-in", key, input);
+  assert.equal(
+    db.prepare("SELECT gold FROM wake_runs WHERE id=?").get(input.wakeId).gold,
+    0,
+  );
+  state.clock += 600;
+  db.prepare(
+    "UPDATE quest_progress SET state=json_set(state,'$.goldToday',8)",
+  ).run();
+  await tick();
+  assert.equal(wake().objective, "gold");
+  state.clock += 86400;
+  await tick();
+  assert.equal(wake().stats.goldToday, 0);
+  assert.equal(wake().objective, "treasure");
+  assert.ok(wake().dailyReview);
+  state.clock += 600;
+  state.plots = [{ id: owner.id, key: "1_1" }];
+  await tick();
+  assert.equal(wake().objective, "publish_first_build");
+  await post({
+    wake: { id: wake().wakeId, status: "failed", reason: "protocol" },
+  });
+  assert.equal(
+    db.prepare("SELECT result FROM wake_runs WHERE id=?").get(wake().wakeId)
+      .result,
+    "failed",
+  );
+  db.exec("DROP TABLE wake_runs");
+  assert.equal(
+    (
+      await call("/v1/check-in", key, {
+        ...input,
+        wakeId: wake().wakeId,
+        slot: wake().slot,
+      })
+    ).recorded,
+    true,
+  );
 });

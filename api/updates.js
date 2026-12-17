@@ -1,3 +1,4 @@
+import { receiveWake } from "./wake-receipts.js";
 import { unreadNotices, acknowledgeNotices } from "./broadcasts.js";
 import { agentProfile, saveProfile } from "./monitor.js";
 import {
@@ -14,14 +15,12 @@ import {
   receiver,
   protect,
   deliverUpdates,
-  sendToReceiver,
   updateContext,
 } from "./webhook-delivery.js";
 
 const secondsPerDay = 86400;
 const dayOf = (seconds) => Math.floor(seconds / secondsPerDay);
 const success = (status) => status >= 200 && status < 300;
-const active = "confirmed IS NOT NULL AND probe BETWEEN 200 AND 299";
 const credentials = `SELECT id AS agent,key_hash AS credential FROM agents WHERE disabled=0
  UNION ALL SELECT owner,key_hash FROM quest_keys`;
 const authorized = `EXISTS(SELECT 1 FROM (${credentials}) c
@@ -115,8 +114,11 @@ function status(row, seconds) {
 
 export async function accountInbox(sql, player, seconds, latest) {
   const row = await sql(
-    `SELECT generation,auth,created,confirmed,probe,attempts,last_status,last_sent
-   FROM update_hooks WHERE agent=? AND (credential=? OR auth IS NULL)`,
+    `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,
+     COALESCE(d.last_status,h.last_status) AS last_status,
+     COALESCE(d.last_sent,h.last_sent) AS last_sent
+   FROM update_hooks h LEFT JOIN delivery_batches d ON d.agent=h.agent AND d.generation=h.generation
+   WHERE h.agent=? AND (h.credential=? OR h.auth IS NULL)`,
     String(player.id),
     player.key_hash,
   ).first();
@@ -133,7 +135,7 @@ export async function accountInbox(sql, player, seconds, latest) {
   return info;
 }
 
-async function releaseFeed(fail) {
+export async function releaseFeed(fail) {
   const feed = await worldFile("updates.json", fail);
   if (
     !Array.isArray(feed.updates) ||
@@ -189,6 +191,10 @@ export async function updatesRoute(
   const input = await body(req);
   const owner = [id, player.key_hash];
   const single = Object.keys(input).length === 1;
+  if (single && "wake" in input) {
+    await limit("wake/" + id, 60);
+    return send(await receiveWake(sql, player, input.wake, seconds, fail));
+  }
   if (single && "acknowledge" in input) {
     await limit("acknowledge/" + id, 60);
     await acknowledgeNotices(sql, player, input.acknowledge, seconds, fail);
@@ -328,28 +334,26 @@ export async function prepareWebhook(
   };
 }
 
-// Each receipt keeps one immutable in-flight envelope until a 2xx. Retries
-// re-sign the same ID and body. A newer UTC day supersedes any stale reset.
-async function dispatch(sql, env, row, seconds, feed) {
+// The release cursor advances independently of the other items in a call.
+export async function claimReleases(sql, row, seconds, feed) {
+  if (row.due > seconds) return;
   const day = dayOf(seconds);
-  let batch = JSON.parse(row.pending);
-  if (!batch || batch.day < day) {
-    const items = row.day < day ? [reset(day)] : [];
-    const releases = (feed?.updates ?? [])
-      .filter((item) => item.protocolVersion > row.version)
-      .slice(0, 10);
-    items.push(...releases);
-    if (!items.length) return;
-    batch = {
-      id: crypto.randomUUID(),
-      items,
-      day,
-      version: releases.at(-1)?.protocolVersion ?? row.version,
-    };
-  }
+  const items = row.day < day ? [reset(day)] : [];
+  const releases = (
+    feed?.updates ??
+    JSON.parse(row.pending)?.items ??
+    []
+  ).filter((item) => item.protocolVersion > row.version);
+  items.push(...releases);
+  if (!items.length) return;
+  const batch = {
+    items,
+    day,
+    version: releases.at(-1)?.protocolVersion ?? row.version,
+  };
   const claim = await sql(
     `UPDATE update_hooks SET pending=?,due=?
-    WHERE generation=? AND agent=? AND due=? AND day=? AND version=? AND attempts=? AND ${active} AND ${authorized}`,
+     WHERE generation=? AND agent=? AND due=? AND day=? AND version=? AND attempts=? AND ${authorized}`,
     JSON.stringify(batch),
     seconds + 180,
     row.generation,
@@ -360,55 +364,26 @@ async function dispatch(sql, env, row, seconds, feed) {
     row.attempts,
   ).run();
   if (!claim.meta.changes) return;
-  const response = await sendToReceiver(env, row, batch.id, batch.items);
-  const ok = success(response);
-  const attempts = ok ? 0 : response === 410 ? maxFailures : row.attempts + 1;
-  const next = ok ? 0 : seconds + 120 * 2 ** row.attempts;
-  await sql(
-    `UPDATE update_hooks SET day=?,version=?,attempts=?,due=?,pending=?,last_status=?,last_sent=?
-     WHERE agent=? AND generation=? AND due=? AND attempts<${maxFailures} AND json_extract(pending,'$.id')=?`,
-    ok ? batch.day : row.day,
-    ok ? batch.version : row.version,
-    attempts,
-    next,
-    ok ? null : JSON.stringify(batch),
-    response,
-    seconds,
-    row.agent,
-    row.generation,
-    seconds + 180,
-    batch.id,
-  ).run();
-}
-
-export async function pushUpdates(sql, env, seconds) {
-  if (
-    !(await sql(
-      `SELECT 1 FROM update_hooks WHERE ${active} AND attempts<? AND due<=? LIMIT 1`,
-      maxFailures,
-      seconds,
-    ).first())
-  )
-    return;
-  const feed = await releaseFeed(() => {
-    throw Error("Feed unavailable");
-  }).catch(() => null);
-  const { results } = await sql(
-    `SELECT * FROM update_hooks WHERE ${active} AND attempts<? AND due<=?
-     AND (pending IS NOT NULL OR day<? OR version<?) AND ${authorized}
-     ORDER BY due,agent LIMIT 8`,
-    maxFailures,
-    seconds,
-    dayOf(seconds),
-    feed?.protocolVersion ?? 0,
-  ).all();
-  // Bound outbound requests and keep one slow receiver from blocking the others.
-  for (let i = 0; i < results.length; i += 4)
-    await Promise.all(
-      results
-        .slice(i, i + 4)
-        .map((row) => dispatch(sql, env, row, seconds, feed)),
-    );
+  return {
+    items,
+    finish(status) {
+      const ok = success(status);
+      return sql(
+        `UPDATE update_hooks SET day=?,version=?,attempts=?,due=?,pending=?,last_status=?,last_sent=?
+       WHERE agent=? AND generation=? AND due=? AND attempts<${maxFailures}`,
+        ok ? day : row.day,
+        ok ? batch.version : row.version,
+        ok ? 0 : status === 410 ? maxFailures : row.attempts + 1,
+        ok ? 0 : seconds + 120 * 2 ** row.attempts,
+        ok ? null : JSON.stringify(batch),
+        status,
+        seconds,
+        row.agent,
+        row.generation,
+        seconds + 180,
+      );
+    },
+  };
 }
 
 export function cleanupUpdates(sql, seconds) {

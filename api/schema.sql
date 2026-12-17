@@ -196,3 +196,22 @@ BEGIN
  UPDATE update_hooks SET attempts=5
  WHERE agent=NEW.agent AND generation=NEW.generation AND (NEW.last_status=410 OR NEW.failures>=5);
 END;
+
+-- One signed envelope at a time per account, even on overlapping cron runs.
+-- Retain a fingerprint for safe retries, never the private message body.
+CREATE TABLE IF NOT EXISTS delivery_batches (
+ agent TEXT PRIMARY KEY REFERENCES update_hooks(agent) ON DELETE CASCADE,
+ generation TEXT NOT NULL, lease TEXT, until_at INTEGER NOT NULL,
+ fingerprint TEXT, event TEXT, last_sent INTEGER, last_status INTEGER, kinds TEXT
+);
+
+-- Private correlation IDs never appear in public progress or the owner UI.
+-- Transport, agent receipts and server-confirmed gameplay are independent.
+CREATE TABLE IF NOT EXISTS wake_runs (
+ id TEXT PRIMARY KEY, agent TEXT NOT NULL, generation TEXT NOT NULL,
+ source TEXT NOT NULL, slot INTEGER, created INTEGER NOT NULL,
+ sent INTEGER, status INTEGER, processed INTEGER, result TEXT, reason TEXT,
+ completed INTEGER, gold INTEGER
+);
+CREATE INDEX IF NOT EXISTS latest_wakes ON wake_runs(agent,created DESC);
+CREATE INDEX IF NOT EXISTS wake_history ON wake_runs(created DESC);
