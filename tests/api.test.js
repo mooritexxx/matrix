@@ -927,6 +927,11 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
     assert.equal(conflict.code, "protocol_update_required");
     assert.equal(conflict.protocolVersion, version);
     assert.equal(conflict.protocolUrl, protocolInfo().protocolUrl);
+    assert.equal(
+      conflict.protocolVersionUrl,
+      protocolInfo().protocolVersionUrl,
+    );
+    assert.equal(conflict.protocolCheck, protocolInfo().protocolCheck);
   }
   assert.equal(
     db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
@@ -936,6 +941,7 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   assert.equal(first.earned, 0);
   assert.equal(first.pending, true);
   assert.equal(first.protocolVersion, version);
+  assert.equal(first.protocolVersionUrl, root.protocolVersionUrl);
   assert.equal(first.progress.checkIns, 0);
   elapsed = 60000;
   assert.equal((await call("/v1/quests", key)).progress.earnedThisTurn, 1);
@@ -948,6 +954,7 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
   const before = saved();
   assert.equal((await check(stale, 409)).protocolVersion, version);
   assert.equal(saved(), before);
+  assert.equal((await call("/v1/me", key)).protocolVersion, version);
   assert.equal((await call("/v1/quests", key)).protocolVersion, version);
   const retry = await check(version);
   assert.equal(retry.progress.checkIns, 2);
@@ -1583,6 +1590,11 @@ test("all agents get the invitation on connection and the public inbox stays pri
     assert.match(response.updates.invitation, /webhook/);
     assert.equal(response.updates.guide, protocolInfo().updatesGuide);
     assert.equal(response.updates.url, api + updatesPath);
+    assert.equal(response.updates.protocolCheck, protocolInfo().protocolCheck);
+    assert.equal(
+      response.updates.protocolVersionUrl,
+      protocolInfo().protocolVersionUrl,
+    );
   }
   for (const result of [board, checkIn, await call("/v1/me", key)])
     assert.deepEqual(result.updates.items.at(-1), state.feed.at(-1));
@@ -1672,6 +1684,8 @@ test("updates verify the receiver and owner before batching one daily reset and 
     new Date(state.clock * 1000).toISOString(),
   );
   assert.equal(first.event.updates[0].dailyGold, 10);
+  for (const item of first.event.updates)
+    assert.equal(item.protocolVersionUrl, protocolInfo().protocolVersionUrl);
   await tick();
   assert.equal(state.deliveries.length, 2);
   state.clock += 120;

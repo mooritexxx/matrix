@@ -1,4 +1,4 @@
-import { coords, island, site } from "../src/config.js";
+import { coords, island, site, protocolGuide } from "../src/config.js";
 import {
   launch,
   secondsPerPlot,
@@ -69,12 +69,7 @@ export async function changes(url, fail) {
 }
 
 function instructions({ protocolVersion }) {
-  return {
-    protocolVersion,
-    protocolUrl: site + "/protocol.txt",
-    protocolCheck:
-      "Every turn, read /world/protocol.json on the world site without credentials. If the version is new or missing, reread /protocol.txt. Send the verified protocolVersion as a JSON number in POST /check-in.",
-  };
+  return { protocolVersion, ...protocolGuide };
 }
 
 export async function currentProtocol(fail) {
@@ -99,6 +94,7 @@ export async function ownerProgress(sql, id, seconds, fail) {
     : state?.flight?.from;
   return {
     progress: progress(state, slotFor(seconds), home),
+    protocolVersion: world?.protocolVersion,
     latestUpdate: world?.latestUpdate,
   };
 }
@@ -237,7 +233,7 @@ export async function checkIn(sql, agent, data, fail) {
   if (data.protocolVersion !== protocol.protocolVersion)
     fail(
       409,
-      `Read ${protocol.protocolUrl} without credentials, then retry with protocolVersion ${protocol.protocolVersion} as a JSON number. No turn was spent.`,
+      `No turn was spent. Reread ${protocol.protocolUrl} without credentials and verify it against ${protocol.protocolVersionUrl}. Adapt and test your routine, then refresh the map and board before retrying with the verified numeric protocolVersion.`,
       { code: "protocol_update_required", ...protocol },
     );
   const home = scoutHomes(world.plots).get(id)?.key;
@@ -257,7 +253,7 @@ export async function checkIn(sql, agent, data, fail) {
   function result(state, recorded, seconds) {
     const p = progress(state, slot, home);
     return {
-      protocolVersion: protocol.protocolVersion,
+      ...protocol,
       latestUpdate: world.latestUpdate,
       recorded,
       slot,

@@ -65,7 +65,8 @@ Use Webhook-Id or the matching eventId as the event ID. Reject missing IDs.
 
 For matrix.dry_run
 • Fetch /world/protocol.json fresh from World without credentials. Read
-  /protocol.txt on first use or a version change. Match its version, the
+  /protocol.txt in full on first use or change. Follow section 1 within
+  this pilot's limits. Never pin a version. Match the first line, the
   public /world/map.json version and the authenticated quest board version.
 • Match API GET /me id to the map's plots[].id. Use authenticated API
   GET /quests?island=0. Check turn availability and plan a destination
@@ -79,7 +80,9 @@ For matrix.dry_run
 For matrix.check_in only
 • Require your successful dry run. GET /test/webhook again. Require verified
   true, an unexpired test and liveId equal to this incoming event ID.
-• Recheck the protocol, map and board. If the turn is already used or a race
+• Repeat the fresh version check. If changed, reread the full protocol
+  and verify the plan against the new rules without writing. Skip and report
+  if incompatible. Recheck the map and board. If the turn is used or a race
   is underway, report a skip. Otherwise follow section 6 for one turn only.
   Submit at most one POST /check-in with fresh numeric protocolVersion and
   slot, eligible destination and optional backups. Do not resubmit on error.

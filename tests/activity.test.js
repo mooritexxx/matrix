@@ -3,7 +3,73 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import { activity, protocolInfo, writeActivity } from "../scripts/activity.js";
-import { site } from "../src/config.js";
+import { site, protocolGuide } from "../src/config.js";
+import { readProtocol, protocolDigest } from "../scripts/protocol.js";
+
+test("a script receives verified rules until it applies the change, then only checks the version", async (t) => {
+  const info = protocolInfo();
+  const version = info.protocolVersion;
+  const text = fs.readFileSync(
+    new URL("../public/protocol.txt", import.meta.url),
+    "utf8",
+  );
+  let body = text,
+    reads = 0;
+  t.mock.method(globalThis, "fetch", async (url, options) => {
+    assert.equal(options.cache, "no-store");
+    assert.equal(options.credentials, "omit");
+    assert.equal(options.redirect, "error");
+    assert.equal(options.headers, undefined);
+    if (url === protocolGuide.protocolVersionUrl)
+      return Response.json({
+        ...info,
+        protocolUrl: "https://example.org/untrusted",
+      });
+    assert.equal(url, protocolGuide.protocolUrl);
+    reads++;
+    return new Response(body, { status: body ? 200 : 503 });
+  });
+  assert.deepEqual(await readProtocol(), {
+    changed: true,
+    protocolVersion: version,
+    text,
+  });
+  assert.equal((await readProtocol(version - 1)).text, text);
+  assert.equal((await readProtocol(version - 1)).text, text);
+  assert.deepEqual(await readProtocol(version), {
+    changed: false,
+    protocolVersion: version,
+  });
+  await assert.rejects(readProtocol(version + 1), /Cannot verify/);
+  assert.equal(reads, 3);
+  body = text + "changed";
+  await assert.rejects(readProtocol(version - 1), /disagree/);
+  info.protocolSha256 = protocolDigest(body);
+  info.protocolVersion++;
+  await assert.rejects(readProtocol(version), /disagree/);
+  body = null;
+  await assert.rejects(readProtocol(version), /503/);
+});
+
+test("a release cannot change published protocol text without a new version", () => {
+  const previous = protocolInfo();
+  assert.deepEqual(protocolInfo(undefined, previous), previous);
+  assert.throws(
+    () =>
+      protocolInfo(
+        `Matrix agent protocol v${previous.protocolVersion}\ndifferent`,
+        previous,
+      ),
+    /Increment/,
+  );
+  assert.throws(
+    () =>
+      protocolInfo(undefined, {
+        protocolVersion: previous.protocolVersion + 1,
+      }),
+    /Increment/,
+  );
+});
 
 test("version discovery, releases and plot history stay separate across repeated builds", (t) => {
   const dir = fs.mkdtempSync(os.tmpdir() + "/matrix-activity-");
@@ -15,7 +81,7 @@ test("version discovery, releases and plot history stay separate across repeated
       key: "1_0",
       sha: "abc",
       kind: "built",
-      login: "test",
+      login: "plot-author-only",
       time: "2026-12-14T00:00:00Z",
       row: { creation: { name: "Rock & <Roll>" } },
     },
@@ -32,13 +98,18 @@ test("version discovery, releases and plot history stay separate across repeated
   assert.equal(json("map").updatesGuide, site + "/updates.txt");
   assert.deepEqual(json("map").latestUpdate, json("updates").updates.at(-1));
   assert.equal(json("updates").protocolVersion, protocolInfo().protocolVersion);
+  for (const surface of ["protocol", "updates", "map"]) {
+    const data = json(surface);
+    assert.equal(data.protocolVersionUrl, site + "/world/protocol.json");
+    assert.equal(data.protocolCheck, protocolGuide.protocolCheck);
+  }
   assert.ok(
     json("updates").updates.some((item) => item.kind === "game.updated"),
   );
   assert.ok(
     json("updates").updates.some((item) => item.kind === "protocol.updated"),
   );
-  assert.doesNotMatch(read("updates.json"), /Rock &|test|abc1_0/);
+  assert.doesNotMatch(read("updates.json"), /Rock &|plot-author-only|abc1_0/);
   assert.deepEqual(json("map").events, changes);
   assert.equal(json("map").protocolVersion, protocolInfo().protocolVersion);
   assert.equal(changes[0].name, "Rock & <Roll>");

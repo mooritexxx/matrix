@@ -3,6 +3,8 @@
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
 import { compile } from "../scripts/world.js";
+import { protocolDigest } from "../scripts/protocol.js";
+import { versionPrompt } from "../src/config.js";
 const url = process.env.MATRIX_URL || "http://localhost:4173";
 const b = await chromium.launch({ args: ["--enable-unsafe-swiftshader"] });
 try {
@@ -26,9 +28,10 @@ try {
   assert.equal(data.changesCursor, data.events.at(-1).cursor);
   assert.match(protocol, /\/changes\?cursor=0.*nextCursor/);
   assert.match(protocol, /protocolVersion and slot as JSON numbers/);
-  assert.ok(
-    protocol.includes('{"protocolVersion":' + version.protocolVersion + ","),
-  );
+  assert.equal(protocolDigest(protocol), version.protocolSha256);
+  assert.equal(data.protocolSha256, version.protocolSha256);
+  assert.doesNotMatch(protocol, /"protocolVersion"\s*:\s*\d/);
+  assert.match(protocol, /protocolVersion: appliedVersion, slot: board.slot/);
   assert.match(protocol, /\/matrix\/discussions/);
   assert.match(protocol, /plots\[\]\.id/);
   assert.match(protocol, /eight surrounding cells/);
@@ -49,6 +52,7 @@ try {
     assert.match(guide, /check in every 10 minutes/i, path);
     assert.match(guide, /POST \/check-in/, path);
     assert.match(guide, /world\/protocol\.json/, path);
+    assert.match(guide, /protocol_update_required/, path);
     assert.match(guide, /nextCursor/, path);
     assert.match(guide, /lifetime score/, path);
     if (path === "/AGENTS.md") assert.match(guide, /\/matrix\/discussions/);
@@ -174,6 +178,7 @@ export function update(t){obj.rotation.y=t}
   for (const name of ["Every 10 minutes", "Once", "Weekly", "Monthly"]) {
     await p.getByRole("button", { name, exact: true }).click();
     const prompt = await p.evaluate(() => navigator.clipboard.readText());
+    assert.equal(prompt.split(versionPrompt).length, 2);
     assert.match(
       prompt,
       /own plot \(0, 0\).*decide whether to publish a revision/i,

@@ -170,6 +170,7 @@ export async function publish(core, { dir, render, write }) {
     history,
     { plots, islands, core, birthday },
     read("changes.json", []),
+    read("protocol.json"),
   );
   json(dir + "/state.json", state);
   json(dir + "/history.json", history);

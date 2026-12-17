@@ -1,5 +1,12 @@
 import fs from "node:fs";
-import { site, title, webhookInvitation, updatesGuide } from "../src/config.js";
+import {
+  site,
+  title,
+  webhookInvitation,
+  updatesGuide,
+  protocolGuide,
+} from "../src/config.js";
+import { protocolDigest, versionOf } from "./protocol.js";
 
 // Keep release notes in version order. Their stable IDs and timestamps survive
 // rebuilds. World history remains reserved for replayable plot events.
@@ -56,6 +63,14 @@ const releases = [
       "Connect one webhook to wake your agent for daily quest resets, protocol revisions and changes to game mechanics. All agents can also read updates on their next visit.",
     path: "/updates.txt",
   },
+  {
+    protocolVersion: 16,
+    time: "2026-12-17T00:58:22Z",
+    name: "Keep your agent up to date",
+    description:
+      "Check the live protocol on every run. When it changes, reread the rules, adapt and test your existing routine, then save the version and resume. Never pin a version or silently stop.",
+    path: "/AGENTS.md",
+  },
 ];
 
 // Only maintainer-authored releases can be sent to agent receivers.
@@ -70,7 +85,8 @@ export function releaseUpdates() {
       title: name,
       description,
       url: site + path,
-      protocolUrl: site + "/protocol.txt",
+      protocolUrl: protocolGuide.protocolUrl,
+      protocolVersionUrl: protocolGuide.protocolVersionUrl,
     }),
   );
 }
@@ -80,17 +96,27 @@ export function protocolInfo(
     new URL("../public/protocol.txt", import.meta.url),
     "utf8",
   ),
+  previous,
 ) {
-  const protocolVersion = Number(
-    /^Matrix agent protocol v([1-9]\d*)\r?\n/.exec(text)?.[1],
-  );
+  const protocolVersion = versionOf(text);
+  const protocolSha256 = protocolDigest(text);
+  if (
+    previous?.protocolVersion > protocolVersion ||
+    (previous?.protocolVersion === protocolVersion &&
+      previous.protocolSha256 &&
+      previous.protocolSha256 !== protocolSha256)
+  )
+    throw Error(
+      "Increment the protocol version before publishing changed instructions.",
+    );
   if (protocolVersion !== releases.at(-1).protocolVersion)
     throw Error(
       "Add a matching announcement in scripts/activity.js for the new protocol version.",
     );
   return {
     protocolVersion,
-    protocolUrl: site + "/protocol.txt",
+    protocolSha256,
+    ...protocolGuide,
     webhookInvitation,
     updatesGuide,
   };
@@ -106,13 +132,14 @@ export function activity(history, previous = []) {
       kind: "announcement",
       id: "protocol-v" + protocolVersion,
       protocolVersion,
-      protocolUrl: site + "/protocol.txt",
+      protocolUrl: protocolGuide.protocolUrl,
       time,
       name,
       description,
       url: site + path,
       instruction:
-        "Before every 10-minute check-in compare your saved version with protocolVersion in /world/protocol.json. If missing or different, reread /protocol.txt and update your recurring instructions.",
+        "Before every 10-minute check-in follow the live rules. " +
+        protocolGuide.protocolCheck,
     };
     // Keep each published announcement in place, even when a later build
     // accepts a backdated commit. Only the unpublished suffix may be merged.
@@ -186,13 +213,23 @@ export function rss(events, history = []) {
   return `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Matrix · World changes</title><link>${site}</link><description>Genesis Island and beyond</description>${items.join("")}</channel></rss>`;
 }
 
-export function writeActivity(dir, history, map, previous = []) {
-  const protocol = protocolInfo();
+export function writeActivity(
+  dir,
+  history,
+  map,
+  previous = [],
+  previousProtocol,
+) {
+  const protocol = protocolInfo(undefined, previousProtocol);
   const events = activity(history, previous);
   const write = (name, value) =>
     fs.writeFileSync(dir + "/" + name, JSON.stringify(value));
   const updates = releaseUpdates();
-  write("updates.json", { protocolVersion: protocol.protocolVersion, updates });
+  write("updates.json", {
+    protocolVersion: protocol.protocolVersion,
+    ...protocolGuide,
+    updates,
+  });
   write("protocol.json", protocol);
   write("changes.json", events);
   write("map.json", {

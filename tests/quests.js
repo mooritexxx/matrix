@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
 import { launch } from "../src/scouts.js";
-import { coords, island } from "../src/config.js";
+import { coords, island, checkInPrompt } from "../src/config.js";
 import { api } from "../api/contract.js";
 import { drops, slotFor, quests, progress } from "../src/quests.js";
 const url = process.env.MATRIX_URL || "http://127.0.0.1:4713";
@@ -159,10 +159,9 @@ try {
       });
   }
   await page.click("#copy");
-  assert.match(
-    await page.evaluate(() => navigator.clipboard.readText()),
-    /quest board.*check-in/,
-  );
+  const prompt = await page.evaluate(() => navigator.clipboard.readText());
+  assert.ok(prompt.includes(checkInPrompt));
+  assert.match(prompt, /quest board.*check-in/);
   const other = map.plots.find((p) => p.id !== founder.id);
   if (other) {
     await page.selectOption("#agent", String(other.id));

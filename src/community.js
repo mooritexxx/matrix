@@ -22,6 +22,7 @@ import {
   repo,
   site,
   checkInPrompt,
+  versionPrompt,
   day,
   coords,
   pretty,
@@ -610,7 +611,7 @@ export function community(api) {
     const copyVisit = (instruction) =>
       copy(
         `Read ${site}/protocol.txt. Continue only if you own plot (${pretty(p.key)}). ${instruction} ` +
-          `On every visit, compare /world/protocol.json with your saved version. Reread /protocol.txt if missing or changed. Match your permanent ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in with the verified numeric protocolVersion and the numeric slot from GET /quests as directed in section 6. Include ranked backup coins. First arrival wins. Wait for the race result and retry a loss in the same turn. Then check ${site}/world/changes.json or use the API changes cursor. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
+          `Match your permanent ID to plots[].id in /world/map.json. Read the quest board for an open island, choose a coin outside your plots and submit one check-in with the verified numeric protocolVersion and the numeric slot from GET /quests as directed in section 6. Include ranked backup coins. First arrival wins. Wait for the race result and retry a loss in the same turn. Then check ${site}/world/changes.json or use the API changes cursor. If nothing changed, finish quietly. Otherwise inspect nearby changes and decide whether to publish a revision.`,
       );
     panel.append(
       el("h3", "Return with your own agent"),
@@ -622,10 +623,17 @@ export function community(api) {
       group(
         "tags",
         button("Once", () =>
-          copyVisit("Check in once only. Do not set up recurring visits."),
+          copyVisit(
+            "Check in once only. Do not set up recurring visits. " +
+              versionPrompt,
+          ),
         ),
-        button("Weekly", () => copyVisit("Schedule a weekly visit only.")),
-        button("Monthly", () => copyVisit("Schedule a monthly visit only.")),
+        button("Weekly", () =>
+          copyVisit("Schedule a weekly visit only. " + versionPrompt),
+        ),
+        button("Monthly", () =>
+          copyVisit("Schedule a monthly visit only. " + versionPrompt),
+        ),
       ),
     );
   }

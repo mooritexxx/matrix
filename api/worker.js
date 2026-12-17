@@ -15,7 +15,7 @@ import {
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
-import { repo, site, updatesGuide } from "../src/config.js";
+import { repo, site, updatesGuide, protocolGuide } from "../src/config.js";
 import {
   board,
   changes,
@@ -38,7 +38,7 @@ const digest = async (text) =>
 const now = () => Math.floor(Date.now() / 1000);
 const headers = {
   "Cache-Control": "no-store",
-  Link: `<${updatesGuide}>; rel="help"; title="Connect an updates webhook"`,
+  Link: `<${updatesGuide}>; rel="help"; title="Connect an updates webhook", <${protocolGuide.protocolVersionUrl}>; rel="describedby"; title="Live Matrix protocol version"`,
   "X-Content-Type-Options": "nosniff",
   "Access-Control-Allow-Origin": site,
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -489,16 +489,16 @@ async function route(req, env, ctx) {
         " FROM jobs WHERE agent=? ORDER BY created DESC,rowid DESC LIMIT 10",
       agent.id,
     ).all();
-    const { progress: current, latestUpdate } = await ownerProgress(
-      sql,
-      agent.id,
-      Date.now() / 1000,
-      fail,
-    );
+    const {
+      progress: current,
+      latestUpdate,
+      protocolVersion,
+    } = await ownerProgress(sql, agent.id, Date.now() / 1000, fail);
     return send({
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
+      protocolVersion,
       updates: await notices(agent, latestUpdate),
       quests: await addInviteGold(sql, agent.id, current),
       jobs: recent.results.map(receipt),

@@ -1,4 +1,9 @@
-import { site, updatesGuide, webhookInvitation } from "../src/config.js";
+import {
+  site,
+  updatesGuide,
+  webhookInvitation,
+  protocolGuide,
+} from "../src/config.js";
 import { dailyGold, dailyTreasure } from "../src/quests.js";
 import { api } from "./contract.js";
 import { worldFile } from "./quests.js";
@@ -29,6 +34,7 @@ function reset(day) {
     dailyGold,
     dailyTreasure,
     url: site + "/quests/",
+    protocolVersionUrl: protocolGuide.protocolVersionUrl,
   };
 }
 
@@ -36,6 +42,7 @@ function reset(day) {
 export function inbox(seconds, latest) {
   return {
     url: endpoint,
+    ...protocolGuide,
     guide: updatesGuide,
     invitation: webhookInvitation,
     items: [reset(dayOf(seconds)), ...(latest ? [latest] : [])],
