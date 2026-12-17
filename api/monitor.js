@@ -1,7 +1,6 @@
 // Keep request bodies, private keys, callback destinations and receiver output
 // out of the activity log. Only authenticated, attributable actions enter it.
 const reasons = new Set([
-  "webhook_required",
   "protocol_update_required",
   "slot_changed",
   "island_closed",

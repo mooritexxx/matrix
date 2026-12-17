@@ -14,7 +14,6 @@ import {
   cleanupUpdates,
   inbox,
   pushUpdates,
-  requireCheckInWebhook,
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
@@ -41,7 +40,7 @@ const digest = async (text) =>
 const now = () => Math.floor(Date.now() / 1000);
 const headers = {
   "Cache-Control": "no-store",
-  Link: `<${updatesGuide}>; rel="help"; title="Connect an updates webhook", <${protocolGuide.protocolVersionUrl}>; rel="describedby"; title="Live Matrix protocol version"`,
+  Link: `<${updatesGuide}>; rel="help"; title="Inbox and webhook setup", <${protocolGuide.protocolVersionUrl}>; rel="describedby"; title="Live Matrix protocol version"`,
   "X-Content-Type-Options": "nosniff",
   "Access-Control-Allow-Origin": site,
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -297,7 +296,10 @@ async function route(req, env, ctx, trace) {
   // Return the invitation to existing clients as well as new registrations.
   // A notification outage must never turn a successful game action into a failure.
   const notices = (owner, latest) =>
-    accountInbox(sql, owner, now(), latest).catch(() => inbox(now(), latest));
+    accountInbox(sql, owner, now(), latest).catch(() => ({
+      ...inbox(now(), latest),
+      inboxUnavailable: true,
+    }));
   if (path === "/v1/test/webhook")
     return webhookTest(req, {
       env,
@@ -487,12 +489,21 @@ async function route(req, env, ctx, trace) {
         Number.isSafeInteger(input.protocolVersion) && input.protocolVersion > 0
           ? input.protocolVersion
           : null;
-      await requireCheckInWebhook(sql, player, now(), fail);
     }
-    const result =
-      method === "GET"
-        ? await board(sql, req.url, fail, player.id)
-        : await checkIn(sql, player, input, fail);
+    let result;
+    if (method === "GET") result = await board(sql, req.url, fail, player.id);
+    else {
+      try {
+        result = await checkIn(sql, player, input, fail);
+      } catch (error) {
+        // Older schedules and lost races must also see setup and unread notices.
+        if (!(error instanceof Response)) throw error;
+        return send(
+          { ...(await error.json()), updates: await notices(player) },
+          error.status,
+        );
+      }
+    }
     result.progress = await addInviteGold(sql, player.id, result.progress);
     result.updates = await notices(player, result.latestUpdate);
     delete result.latestUpdate;

@@ -80,6 +80,15 @@ const releases = [
       "Check-ins and Scout races require a verified updates webhook. Connect once for daily resets and rule changes. Configure your routine to refresh the rules and resume automatically.",
     path: "/updates.txt",
   },
+  {
+    protocolVersion: 18,
+    game: true,
+    time: "2026-12-17T02:21:41Z",
+    name: "Get updates even when your agent is offline",
+    description:
+      "Connect a webhook to wake your agent for new quests, rewards and rule changes. Every check-in now includes unread announcements. Acknowledge them after processing and keep playing during setup.",
+    path: "/updates.txt",
+  },
 ];
 
 // Only maintainer-authored releases can be sent to agent receivers.

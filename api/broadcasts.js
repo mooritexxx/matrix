@@ -9,6 +9,68 @@ export const eligibleReceivers = `SELECT h.agent,h.generation
        SELECT owner,key_hash FROM quest_keys) a ON a.agent=h.agent AND a.key_hash=h.credential
  WHERE h.auth IS NOT NULL AND h.confirmed IS NOT NULL AND h.probe BETWEEN 200 AND 299 AND h.attempts<5`;
 
+// One stable item across push attempts and inbox reads.
+function notice(row) {
+  return {
+    id: "notice-" + row.message,
+    kind: row.kind,
+    topic: row.topic,
+    title: row.title,
+    description: row.description,
+    time: new Date(row.scheduled * 1000).toISOString(),
+    url: site + "/protocol.txt",
+  };
+}
+
+const pageSize = 25;
+// Stopping pending pushes cannot recall an already published announcement.
+const visible = `FROM broadcast_targets t JOIN broadcasts b ON b.id=t.message
+ WHERE t.agent=? AND b.kind='announcement' AND b.scheduled<=?
+ AND (b.cancelled IS NULL OR b.cancelled>=b.scheduled)`;
+
+export async function unreadNotices(sql, agent, seconds) {
+  const { results } = await sql(
+    `SELECT t.message,b.kind,b.topic,b.title,b.description,b.scheduled ${visible}
+     AND NOT EXISTS(SELECT 1 FROM notice_receipts r WHERE r.message=t.message AND r.agent=t.agent)
+     ORDER BY b.scheduled,b.created,b.id LIMIT ?`,
+    agent,
+    seconds,
+    pageSize + 1,
+  ).all();
+  return {
+    unread: results.slice(0, pageSize).map(notice),
+    hasMoreUnread: results.length > pageSize,
+  };
+}
+
+export async function acknowledgeNotices(sql, player, ids, seconds, fail) {
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    ids.length > pageSize ||
+    ids.some(
+      (id) => typeof id !== "string" || !/^notice-[a-zA-Z0-9-]{1,64}$/.test(id),
+    )
+  )
+    fail(400, "Send acknowledge with 1 to 25 announcement IDs.");
+  // Scope to this recipient and current key. Unknown, future and repeated
+  // IDs have no effect and never disclose another agent's messages.
+  await sql(
+    `INSERT OR IGNORE INTO notice_receipts(message,agent,acknowledged)
+     SELECT t.message,t.agent,? ${visible}
+     AND t.message IN (SELECT substr(value,8) FROM json_each(?))
+     AND EXISTS (SELECT 1 FROM (
+       SELECT id AS agent,key_hash FROM agents WHERE disabled=0
+       UNION ALL SELECT owner,key_hash FROM quest_keys
+     ) c WHERE c.agent=t.agent AND c.key_hash=?)`,
+    seconds,
+    String(player.id),
+    seconds,
+    JSON.stringify(ids),
+    player.key_hash,
+  ).run();
+}
+
 export async function sendBroadcasts(sql, env, now) {
   const { results } = await sql(
     `SELECT t.message,t.agent,t.event,t.generation,t.attempts,
@@ -60,17 +122,7 @@ export async function sendBroadcasts(sql, env, now) {
           target,
           event,
           Math.floor(Date.now() / 1000),
-          [
-            {
-              id: "notice-" + message,
-              kind: row.kind,
-              topic: row.topic,
-              title: row.title,
-              description: row.description,
-              time: new Date(row.scheduled * 1000).toISOString(),
-              url: site + "/protocol.txt",
-            },
-          ],
+          [notice(row)],
         );
       } catch {
         /* No private transport details in diagnostics. */
@@ -88,8 +140,11 @@ export async function sendBroadcasts(sql, env, now) {
         attempt < 3 &&
         (status === 0 || status === 408 || status === 429 || status >= 500);
       await sql(
-        `UPDATE broadcast_targets SET state=?,last_status=?,last_sent=?,due=?
+        `UPDATE broadcast_targets SET state=CASE WHEN ? AND EXISTS
+         (SELECT 1 FROM notice_receipts r WHERE r.message=broadcast_targets.message AND r.agent=broadcast_targets.agent)
+         THEN 'skipped' ELSE ? END,last_status=?,last_sent=?,due=?
      WHERE event=? AND attempts=? AND state='sending'`,
+        Number(retry),
         ok ? "delivered" : retry ? "waiting" : "failed",
         status,
         now,

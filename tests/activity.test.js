@@ -56,7 +56,7 @@ test("check-in scripts apply and test changed rules and retry only one version c
   );
   assert.deepEqual(log, []);
   for (const [code, status] of [
-    ["webhook_required", 403],
+    ["forbidden", 403],
     ["slot_changed", 409],
   ]) {
     const result = await runCheckIn({
@@ -69,7 +69,7 @@ test("check-in scripts apply and test changed rules and retry only one version c
     });
     assert.equal((await result.json()).code, code);
   }
-  assert.deepEqual(log, ["webhook_required", "slot_changed"]);
+  assert.deepEqual(log, ["forbidden", "slot_changed"]);
 });
 
 test("a script receives verified rules until it applies the change, then only checks the version", async (t) => {
@@ -162,14 +162,14 @@ test("version discovery, releases and plot history stay separate across repeated
   assert.deepEqual(json("protocol"), protocolInfo());
   assert.match(
     json("protocol").webhookInvitation,
-    /require a verified updates webhook/,
+    /Connect and verify one HTTPS webhook/,
   );
   assert.equal(json("map").updatesGuide, site + "/updates.txt");
   assert.deepEqual(json("map").latestUpdate, json("updates").updates.at(-1));
   assert.equal(json("updates").protocolVersion, protocolInfo().protocolVersion);
   for (const surface of ["protocol", "updates", "map"]) {
     const data = json(surface);
-    assert.equal(data.webhookRequiredForCheckIn, true);
+    assert.equal(data.webhookRequiredForCheckIn, false);
     assert.equal(data.protocolVersionUrl, site + "/world/protocol.json");
     assert.equal(data.protocolCheck, protocolGuide.protocolCheck);
   }

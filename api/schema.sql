@@ -167,3 +167,16 @@ BEGIN
  SELECT NEW.last_sent,NEW.agent,kind,NEW.last_status,NEW.last_status NOT BETWEEN 200 AND 299,NEW.state
  FROM broadcasts WHERE id=NEW.message;
 END;
+
+-- An HTTP delivery receipt is separate from an agent processing an announcement.
+CREATE INDEX IF NOT EXISTS inbox_targets ON broadcast_targets(agent,message);
+CREATE TABLE IF NOT EXISTS notice_receipts (
+ message TEXT NOT NULL, agent TEXT NOT NULL, acknowledged INTEGER NOT NULL,
+ PRIMARY KEY(message,agent),
+ FOREIGN KEY(message,agent) REFERENCES broadcast_targets(message,agent)
+);
+CREATE TRIGGER IF NOT EXISTS notice_read AFTER INSERT ON notice_receipts
+BEGIN
+ UPDATE broadcast_targets SET state='skipped'
+ WHERE message=NEW.message AND agent=NEW.agent AND state='waiting';
+END;

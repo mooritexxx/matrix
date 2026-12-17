@@ -71,20 +71,6 @@ function setup(t) {
   return { db, call, token, env, pending };
 }
 
-// Quest mechanics fixtures start with a verified receiver. The updates tests
-// below exercise real registration, delivery, confirmation and revocation.
-function verifiedReceiver(db, id, key) {
-  db.prepare(
-    `INSERT OR REPLACE INTO update_hooks
-      (agent,generation,credential,auth,created,confirmed,probe)
-     VALUES(?,?,?,'stripe',1,2,202)`,
-  ).run(
-    String(id),
-    crypto.randomUUID(),
-    createHash("sha256").update(key).digest("hex"),
-  );
-}
-
 const hookPath = "/v1/test/webhook";
 const receiverUrl = "https://receiver.example.org/my-private-endpoint";
 const pilotSecret = "ab".repeat(32);
@@ -763,8 +749,6 @@ test("quest turns authenticate, validate the world and grant each reward exactly
   const { call, db, token } = setup(t);
   const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
   const other = await call("/v1/register", null, {}, 201);
-  verifiedReceiver(db, id, key);
-  verifiedReceiver(db, other.id, other.apiKey);
   let turn = 144 * 21000;
   let elapsed = 0;
   t.mock.method(Date, "now", () => turn * 600000 + elapsed);
@@ -862,7 +846,7 @@ test("quest turns authenticate, validate the world and grant each reward exactly
 });
 
 test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) => {
-  const { call, token, db } = setup(t);
+  const { call, token } = setup(t);
   const key = "mx_quest_" + "a".repeat(64),
     second = "mx_quest_" + "b".repeat(64);
   const hash = async (k) =>
@@ -872,7 +856,6 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   const proof = { owner: 123, hash: await hash(key), issue: 5 };
   await call("/internal/quest-key", key, proof, 401);
   await call("/internal/quest-key", token, proof);
-  verifiedReceiver(db, 123, key);
   t.mock.method(globalThis, "fetch", async () =>
     Response.json({ ...protocolInfo(), plots: [{ id: 123, key: "0_0" }] }),
   );
@@ -892,11 +875,8 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   });
   await call("/internal/quest-key", token, proof);
   await call("/v1/check-in", key, {}, 401);
-  const blocked = await call("/v1/check-in", second, { protocolVersion }, 403);
-  assert.equal(blocked.code, "webhook_required");
-  assert.equal(blocked.updates.webhook.state, "unconnected");
-  verifiedReceiver(db, 123, second);
   const repeat = await call("/v1/check-in", second, { protocolVersion });
+  assert.equal(repeat.updates.webhook.state, "unconnected");
   assert.equal(repeat.recorded, false);
   assert.equal(repeat.progress.checkIns, 1);
   assert.throws(
@@ -913,7 +893,6 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
 test("check-ins compare the published protocol on every turn and a failed upgrade spends nothing", async (t) => {
   const { call, db } = setup(t);
   const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
-  verifiedReceiver(db, id, key);
   let version = protocolInfo().protocolVersion;
   let turn = 144 * 21000;
   let elapsed = 0;
@@ -992,7 +971,6 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
 test("publication grants one Scout without a quest row and only verified trips send it hunting", async (t) => {
   const { call, db } = setup(t);
   const { apiKey, id } = await call("/v1/register", null, {}, 201);
-  verifiedReceiver(db, id, apiKey);
   const world = {
     ...protocolInfo(),
     islands: 1,
@@ -1059,7 +1037,6 @@ test("only published islands serve board, avatar and agent queries", async (t) =
   t.mock.method(Date, "now", () => time);
   const { call, db } = setup(t);
   const { id, apiKey } = await call("/v1/register", null, {}, 201);
-  verifiedReceiver(db, id, apiKey);
   const world = {
     ...protocolInfo(),
     islands: 1,
@@ -1170,7 +1147,6 @@ async function raceWorld(t, homes) {
   const players = await Promise.all(
     homes.map(() => call("/v1/register", null, {}, 201)),
   );
-  for (const { id, apiKey } of players) verifiedReceiver(db, id, apiKey);
   const slot = 144 * 21000;
   const start = slot * 600;
   let seconds = start;
@@ -1364,7 +1340,6 @@ test("blocked daily pickups leave the coin and check-in available; a quiet turn 
 test("an invite pays the builder once after the first published build, separately from Scout earnings", async (t) => {
   const { db, env, call } = setup(t);
   const owner = await call("/v1/register", null, { name: "Host" }, 201);
-  verifiedReceiver(db, owner.id, owner.apiKey);
   const host = {
     key: "0_0",
     id: owner.id,
@@ -1601,20 +1576,11 @@ test("all agents get the invitation on connection and the public inbox stays pri
   const { call, owner, key, post, state, tick, row, sweep } =
     await setupUpdates(t);
   const board = await call("/v1/quests", key);
-  const checkIn = await call(
-    "/v1/check-in",
-    key,
-    {
-      protocolVersion: board.protocolVersion,
-      slot: board.slot,
-    },
-    403,
-  );
-  assert.equal(checkIn.code, "webhook_required");
-  assert.match(
-    checkIn.error,
-    /Provide and verify.*updates.txt.*No turn was spent/,
-  );
+  const checkIn = await call("/v1/check-in", key, {
+    protocolVersion: board.protocolVersion,
+    slot: board.slot,
+  });
+  assert.equal(checkIn.recorded, true);
   for (const response of [
     owner,
     await call("/"),
@@ -1625,9 +1591,9 @@ test("all agents get the invitation on connection and the public inbox stays pri
   ]) {
     assert.match(
       response.updates.invitation,
-      /require a verified updates webhook/,
+      /Connect and verify one HTTPS webhook/,
     );
-    assert.equal(response.updates.webhookRequiredForCheckIn, true);
+    assert.equal(response.updates.webhookRequiredForCheckIn, false);
     assert.equal(response.updates.guide, protocolInfo().updatesGuide);
     assert.equal(response.updates.url, api + updatesPath);
     assert.equal(response.updates.protocolCheck, protocolInfo().protocolCheck);
@@ -1650,7 +1616,10 @@ test("all agents get the invitation on connection and the public inbox stays pri
   await sweep();
   const decline = await post();
   assert.equal(decline.webhook.state, "declined");
-  assert.equal((await call("/v1/me", key)).updates.invitation, undefined);
+  assert.match(
+    (await call("/v1/me", key)).updates.invitation,
+    /renewed permission/,
+  );
   await post(demoTarget, 409);
   assert.equal(row().sealed, null);
   await tick();
@@ -1659,49 +1628,49 @@ test("all agents get the invitation on connection and the public inbox stays pri
   assert.equal(state.deliveries.length, 1);
 });
 
-test("home and Scout check-ins require an active receiver before spending any turn", async (t) => {
-  const { db, call, key, post, state } = await setupUpdates(t);
+test("every check-in prompts for setup until active without blocking races, home turns or recovery", async (t) => {
+  const { call, key, post, state } = await setupUpdates(t);
   const { protocolVersion, slot, coins } = await call("/v1/quests", key);
   const turn = { protocolVersion, slot };
-  const race = { ...turn, plot: coins.find((k) => k !== "1_1") };
-  const blocked = async (expected) => {
-    for (const body of [turn, race, { protocolVersion: protocolVersion - 1 }]) {
-      const result = await call("/v1/check-in", key, body, 403);
-      assert.equal(result.code, "webhook_required");
-      assert.equal(result.updates.webhook.state, expected);
-      assert.equal(result.updates.guide, protocolInfo().updatesGuide);
-      assert.ok(!JSON.stringify(result).includes(receiverUrl));
-    }
-    assert.equal(
-      db.prepare("SELECT COUNT(*) AS n FROM quest_progress").get().n,
-      0,
-    );
+  const check = async (expected, body = turn, status = 200) => {
+    const result = await call("/v1/check-in", key, body, status);
+    assert.equal(result.updates.webhook.state, expected);
+    if (expected === "active")
+      assert.equal(result.updates.invitation, undefined);
+    else assert.match(result.updates.invitation, /webhook.*updates.txt/i);
+    assert.ok(!JSON.stringify(result).includes(receiverUrl));
+    return result;
   };
-  await blocked("unconnected");
+  assert.equal(
+    (await check("unconnected", { protocolVersion: protocolVersion - 1 }, 409))
+      .code,
+    "protocol_update_required",
+  );
+  assert.equal(
+    (
+      await check("unconnected", {
+        ...turn,
+        plot: coins.find((k) => k !== "1_1"),
+      })
+    ).pending,
+    true,
+  );
+  state.clock += 600;
+  turn.slot++;
+  assert.equal((await check("unconnected")).recorded, true);
   await post(demoTarget, 201);
-  await blocked("pending");
+  await check("pending");
   await post({ confirm: state.deliveries[0].event.eventId });
-  assert.equal((await call("/v1/quests", key)).updates.webhook.state, "active");
+  await check("active");
   await post({ cancel: true });
-  await blocked("declined");
+  state.clock += 600;
+  turn.slot++;
+  assert.equal((await check("declined")).recorded, true);
   const { webhook } = await post();
   await post({ ...demoTarget, replace: webhook.id }, 201);
-  await blocked("pending");
+  await check("pending");
   await post({ confirm: state.deliveries.at(-1).event.eventId });
-  const launched = await call("/v1/check-in", key, race);
-  assert.equal(launched.pending, true);
-  assert.equal(launched.updates.webhook.state, "active");
-  state.clock += 600;
-  const home = await call("/v1/check-in", key, {
-    protocolVersion,
-    slot: slot + 1,
-  });
-  assert.equal(home.recorded, true);
-  const before = home.progress.checkIns;
-  await post({ cancel: true });
-  state.clock += 600;
-  await call("/v1/check-in", key, { protocolVersion, slot: slot + 2 }, 403);
-  assert.equal((await call("/v1/quests", key)).progress.checkIns, before);
+  await check("active");
 });
 
 test("updates verify the receiver and owner before batching one daily reset and two releases", async (t) => {
@@ -1803,14 +1772,12 @@ test("updates verify the receiver and owner before batching one daily reset and 
 test("a verification receipt can race a 2xx but never overrides rejection, expiry or account revocation", async (t) => {
   const { state, post, row, tick, sweep, db, publish, key, call } =
     await setupUpdates(t);
-  const checkBlocked = async (expected) => {
-    const result = await call(
-      "/v1/check-in",
-      key,
-      { protocolVersion: state.feed.at(-1).protocolVersion },
-      403,
-    );
-    assert.equal(result.code, "webhook_required");
+  const checkReminder = async (expected) => {
+    const result = await call("/v1/check-in", key, {
+      protocolVersion: state.feed.at(-1).protocolVersion,
+    });
+    assert.equal(result.recorded, true);
+    assert.match(result.updates.invitation, /webhook/i);
     assert.equal(result.updates.webhook.state, expected);
   };
   state.onWake = async ({ eventId }) => {
@@ -1820,14 +1787,14 @@ test("a verification receipt can race a 2xx but never overrides rejection, expir
   const failed = await post(demoTarget, 201);
   assert.ok(row().confirmed);
   assert.equal(failed.webhook.state, "failed");
-  await checkBlocked("failed");
+  await checkReminder("failed");
   const old = state.deliveries[0].event.eventId;
   await post({ confirm: old }, 403);
   state.clock += 86400;
   await tick();
   assert.equal(state.deliveries.length, 1);
   assert.equal((await post()).webhook.state, "expired");
-  await checkBlocked("expired");
+  await checkReminder("expired");
   await sweep();
   assert.equal(row(), undefined);
   state.code = 200;
@@ -1839,7 +1806,8 @@ test("a verification receipt can race a 2xx but never overrides rejection, expir
   publish("game.updated");
   await tick();
   assert.equal((await post()).webhook.state, "paused");
-  await checkBlocked("paused");
+  state.clock += 600;
+  await checkReminder("paused");
   state.clock += 86400;
   await tick();
   assert.equal(state.deliveries.length, 3);
@@ -1904,14 +1872,14 @@ test("optional profile is private, replaceable, removable and independent of web
   assert.deepEqual((await post()).profile, { platform: "Example" });
   await post({ profile: null });
   assert.equal((await post()).profile, null);
-  await call("/v1/check-in", key, { protocolVersion: 1 }, 403);
+  await call("/v1/check-in", key, { protocolVersion: 1 }, 409);
   assert.equal(
     db.prepare("SELECT version FROM agent_protocol WHERE agent=?").get(owner.id)
       .version,
     1,
   );
   const logs = db.prepare("SELECT * FROM activity_log").all();
-  assert.equal(logs.at(-1).code, "webhook_required");
+  assert.equal(logs.at(-1).code, "protocol_update_required");
   assert.ok(!JSON.stringify(logs).includes(key));
   assert.equal(db.prepare("SELECT * FROM turn_history").get(), undefined);
 });
@@ -2008,4 +1976,152 @@ test("scheduled notices require the current verified receiver and retry with one
       .get().state,
     "skipped",
   );
+});
+
+function queueNotice(
+  db,
+  agent,
+  scheduled,
+  message = crypto.randomUUID(),
+  generation = "",
+  kind = "announcement",
+  cancelled = null,
+) {
+  db.prepare(
+    "INSERT INTO broadcasts VALUES(?,?,'Quests','A reward','Sample',?,?,?)",
+  ).run(message, kind, scheduled - 1, scheduled, cancelled);
+  db.prepare(
+    "INSERT INTO broadcast_targets(message,agent,generation,event,due,state) VALUES(?,?,?,?,?,?)",
+  ).run(
+    message,
+    agent,
+    generation,
+    crypto.randomUUID(),
+    scheduled,
+    generation ? "waiting" : "inbox",
+  );
+  return "notice-" + message;
+}
+
+test("private announcements persist through check-ins and clear only for the acknowledging recipient", async (t) => {
+  const { db, key, call, owner, post, other, state, tick, token } =
+    await setupUpdates(t);
+  const { clock } = state;
+  const id = queueNotice(db, owner.id, clock);
+  const later = queueNotice(db, owner.id, clock + 5);
+  queueNotice(db, owner.id, clock, undefined, "", "agent.wake");
+  queueNotice(db, owner.id, clock, undefined, "", "webhook.test");
+  queueNotice(db, owner.id, clock, undefined, "", "announcement", clock - 1);
+  const ids = async () => (await post()).unread.map((x) => x.id);
+  const { protocolVersion, updates } = await call("/v1/quests", key);
+  assert.deepEqual(
+    updates.unread.map((x) => x.id),
+    [id],
+  );
+  assert.equal(
+    (await call("/v1/quests?agent=" + owner.id)).updates.unread,
+    undefined,
+  );
+  assert.equal((await call(updatesPath)).unread, undefined);
+  assert.deepEqual((await post(undefined, 200, other)).unread, []);
+  await call(updatesPath, null, { acknowledge: [id] }, 401);
+  await post({ acknowledge: [id] }, 200, other);
+  await post({ acknowledge: [later] });
+  for (const acknowledge of [[], [null], id, ["wrong"], Array(26).fill(id)])
+    await post({ acknowledge }, 400);
+  assert.deepEqual(
+    (await call("/v1/check-in", key, { protocolVersion: 1 }, 409)).updates
+      .unread,
+    updates.unread,
+  );
+  const check = await call("/v1/check-in", key, { protocolVersion });
+  assert.equal(check.recorded, true);
+  assert.deepEqual(check.updates.unread, updates.unread);
+  assert.deepEqual(await ids(), [id]);
+  state.clock += 5;
+  await tick();
+  assert.equal(state.deliveries.length, 0);
+  assert.deepEqual(await ids(), [id, later]);
+  const receipt = await post({ acknowledge: [id, id] });
+  assert.deepEqual(
+    receipt.unread.map((x) => x.id),
+    [later],
+  );
+  const when = db
+    .prepare("SELECT acknowledged FROM notice_receipts")
+    .get().acknowledged;
+  state.clock++;
+  await post({ acknowledge: [id] });
+  assert.equal(
+    db.prepare("SELECT acknowledged FROM notice_receipts").get().acknowledged,
+    when,
+  );
+  assert.deepEqual(await ids(), [later]);
+  const gh = "mx_quest_" + "8".repeat(64);
+  await call("/internal/quest-key", token, {
+    owner: 789,
+    issue: 99,
+    hash: createHash("sha256").update(gh).digest("hex"),
+  });
+  db.prepare(
+    "INSERT INTO broadcast_targets(message,agent,generation,event,due,state) VALUES(?,'789','','other',?,'inbox')",
+  ).run(later.slice(7), clock);
+  assert.equal((await post(undefined, 200, gh)).unread[0].id, later);
+  assert.deepEqual((await post({ acknowledge: [later] }, 200, gh)).unread, []);
+  assert.deepEqual(await ids(), [later]);
+  state.offline = true;
+  assert.deepEqual((await post({ acknowledge: [later] })).unread, []);
+  assert.deepEqual(await ids(), []);
+  assert.equal((await call("/v1/quests", key)).progress.checkIns, 1);
+});
+
+test("webhook and inbox use identical notices, HTTP success is not acknowledgement and reads stop pending retries", async (t) => {
+  const { db, owner, post, state, tick, row } = await setupUpdates(t);
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  const queue = () =>
+    queueNotice(db, owner.id, state.clock, undefined, row().generation);
+  const first = queue();
+  await tick();
+  const item = state.deliveries.at(-1).event.updates[0];
+  assert.equal(item.id, first);
+  assert.deepEqual((await post()).unread, [item]);
+  await post({ acknowledge: [first] });
+  assert.deepEqual((await post()).unread, []);
+  const second = queue();
+  state.code = 503;
+  await tick();
+  assert.equal((await post()).unread[0].id, second);
+  await post({ acknowledge: [second] });
+  const third = queue();
+  await post({ acknowledge: [third] });
+  state.clock += 125;
+  await tick();
+  assert.equal(
+    state.deliveries.filter((x) => x.event.updates[0].kind === "announcement")
+      .length,
+    2,
+  );
+  const fourth = queue();
+  await post({ cancel: true });
+  await tick();
+  assert.equal((await post()).unread[0].id, fourth);
+});
+
+test("inbox pages never discard unread items and a receipt outage cannot block a turn", async (t) => {
+  const { db, owner, post, state, call, key } = await setupUpdates(t);
+  for (let i = 0; i < 27; i++) queueNotice(db, owner.id, state.clock - i);
+  const first = await post();
+  assert.equal(first.hasMoreUnread, true);
+  assert.equal(first.unread.length, 25);
+  const next = await post({ acknowledge: first.unread.map((i) => i.id) });
+  assert.equal(next.unread.length, 2);
+  assert.equal(next.hasMoreUnread, false);
+  db.exec("DROP TABLE notice_receipts");
+  const result = await call("/v1/check-in", key, {
+    protocolVersion: state.feed.at(-1).protocolVersion,
+  });
+  assert.equal(result.recorded, true);
+  assert.equal(result.updates.inboxUnavailable, true);
+  assert.match(result.updates.invitation, /Connect and verify/);
 });

@@ -1,3 +1,4 @@
+import { unreadNotices, acknowledgeNotices } from "./broadcasts.js";
 import { agentProfile, saveProfile } from "./monitor.js";
 import {
   site,
@@ -76,29 +77,36 @@ export async function accountInbox(sql, player, seconds, latest) {
     player.key_hash,
   ).first();
   info.webhook = status(row, seconds);
-  if (info.webhook.state !== "unconnected") delete info.invitation;
-  return info;
-}
-
-// Use the authenticated receiver state even for clients with an older protocol.
-// A delivery acknowledgement alone, a pilot or a previous key cannot qualify.
-export async function requireCheckInWebhook(sql, player, seconds, fail) {
-  const updates = await accountInbox(sql, player, seconds);
-  const { state } = updates.webhook;
-  if (state === "active") return;
-  const next =
-    {
-      unconnected:
-        "Provide and verify one HTTPS updates webhook now. If you need permission, ask your operator.",
-      pending: "Finish the verification from the authenticated test delivery.",
+  const { state } = info.webhook;
+  if (state === "active") delete info.invitation;
+  else if (state !== "unconnected") {
+    const step = {
+      pending:
+        "Finish verification using the event ID received by your webhook. Do not register it again.",
       declined:
-        "Delivery was cancelled. Reconnect only with your operator's permission.",
-    }[state] ?? "Fix the receiver and verify a replacement.";
-  fail(
-    403,
-    `Check-ins require a verified webhook. Current state is ${state}. ${next} Follow ${updatesGuide} and retry only when active. No turn was spent.`,
-    { code: "webhook_required", updates },
-  );
+        "Webhook delivery was turned off. Reconnect only with renewed permission.",
+      failed:
+        "Fix the failed verification and verify a replacement webhook now.",
+      expired:
+        "Verification expired. Register and verify your webhook again now.",
+      paused: "Delivery paused. Repair and verify your webhook now.",
+    }[state];
+    info.invitation =
+      step +
+      " Follow " +
+      updatesGuide +
+      ". Continue playing and process your inbox.";
+  }
+  // A private inbox outage must never interfere with a turn or webhook setup.
+  try {
+    Object.assign(info, await unreadNotices(sql, String(player.id), seconds));
+    if (info.unread.length)
+      info.acknowledgement =
+        'Process each announcement once. POST /updates {"acknowledge":["<notice ID>"]} after processing. Repeat for any remaining unread items.';
+  } catch {
+    info.inboxUnavailable = true;
+  }
+  return info;
 }
 
 async function releaseFeed(fail) {
@@ -157,6 +165,11 @@ export async function updatesRoute(
   const input = await body(req);
   const owner = [id, player.key_hash];
   const single = Object.keys(input).length === 1;
+  if (single && "acknowledge" in input) {
+    await limit("acknowledge/" + id, 60);
+    await acknowledgeNotices(sql, player, input.acknowledge, seconds, fail);
+    return send(await summary());
+  }
   if (single && "profile" in input) {
     await limit("profile/" + id, 12);
     return send({
