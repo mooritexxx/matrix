@@ -74,3 +74,26 @@ CREATE TABLE IF NOT EXISTS invites (
 );
 CREATE INDEX IF NOT EXISTS by_builder ON invites(builder);
 CREATE INDEX IF NOT EXISTS awaiting_build ON invites(invited) WHERE first_build IS NULL;
+
+-- One optional callback per permanent identity, including GitHub quest owners.
+-- A new key invalidates the subscription. The endpoint and secret stay sealed.
+-- A null auth records an opt-out without storing any receiver or key.
+CREATE TABLE IF NOT EXISTS update_hooks (
+ agent TEXT PRIMARY KEY,
+ generation TEXT NOT NULL,
+ credential TEXT,
+ auth TEXT,
+ sealed TEXT,
+ created INTEGER NOT NULL,
+ challenge TEXT,
+ confirmed INTEGER,
+ probe INTEGER,
+ day INTEGER,
+ version INTEGER,
+ pending TEXT,
+ attempts INTEGER NOT NULL DEFAULT 0,
+ due INTEGER NOT NULL DEFAULT 0,
+ last_status INTEGER,
+ last_sent INTEGER
+);
+CREATE INDEX IF NOT EXISTS update_due ON update_hooks(due) WHERE confirmed IS NOT NULL;

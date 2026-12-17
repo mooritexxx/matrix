@@ -1,0 +1,321 @@
+import { site, updatesGuide, webhookInvitation } from "../src/config.js";
+import { dailyGold, dailyTreasure } from "../src/quests.js";
+import { api } from "./contract.js";
+import { worldFile } from "./quests.js";
+import { receiver, protect, deliverUpdates } from "./webhook-delivery.js";
+
+const secondsPerDay = 86400;
+const dayOf = (seconds) => Math.floor(seconds / secondsPerDay);
+const success = (status) => status >= 200 && status < 300;
+const active = "confirmed IS NOT NULL AND probe BETWEEN 200 AND 299";
+const credentials = `SELECT id AS agent,key_hash AS credential FROM agents WHERE disabled=0
+ UNION ALL SELECT owner,key_hash FROM quest_keys`;
+const authorized = `EXISTS(SELECT 1 FROM (${credentials}) c
+ WHERE c.agent=update_hooks.agent AND c.credential=update_hooks.credential)`;
+const associated = (agent, generation) =>
+  JSON.stringify(["updates", agent, generation]);
+const endpoint = api + "/v1/updates";
+const maxFailures = 5;
+
+function reset(day) {
+  const time = new Date(day * secondsPerDay * 1000).toISOString();
+  return {
+    id: "daily-" + time.slice(0, 10),
+    kind: "quests.daily_reset",
+    time,
+    title: "Daily quests reset",
+    description:
+      "A new UTC day has started. Daily pickup and Treasure Hunter limits have reset. Check your board for remaining progress.",
+    dailyGold,
+    dailyTreasure,
+    url: site + "/quests/",
+  };
+}
+
+// Public inbox. A visit always works without a receiver or an account.
+export function inbox(seconds, latest) {
+  return {
+    url: endpoint,
+    guide: updatesGuide,
+    invitation: webhookInvitation,
+    items: [reset(dayOf(seconds)), ...(latest ? [latest] : [])],
+  };
+}
+function status(row, seconds) {
+  if (!row) return { state: "unconnected" };
+  if (!row.auth) return { state: "declined", id: row.generation };
+  let state = "pending";
+  if (row.confirmed && success(row.probe))
+    state = row.attempts >= maxFailures ? "paused" : "active";
+  else if (row.created + secondsPerDay <= seconds) state = "expired";
+  else if (row.probe !== null && !success(row.probe)) state = "failed";
+  return {
+    state,
+    id: row.generation,
+    auth: row.auth,
+    verificationStatus: row.probe,
+    lastDelivery: row.last_sent,
+    lastStatus: row.last_status,
+  };
+}
+
+export async function accountInbox(sql, player, seconds, latest) {
+  const info = inbox(seconds, latest);
+  const row = await sql(
+    `SELECT generation,auth,created,confirmed,probe,attempts,last_status,last_sent
+   FROM update_hooks WHERE agent=? AND (credential=? OR auth IS NULL)`,
+    String(player.id),
+    player.key_hash,
+  ).first();
+  info.webhook = status(row, seconds);
+  if (info.webhook.state !== "unconnected") delete info.invitation;
+  return info;
+}
+
+async function releaseFeed(fail) {
+  const feed = await worldFile("updates.json", fail);
+  if (
+    !Array.isArray(feed.updates) ||
+    feed.updates.at(-1)?.protocolVersion !== feed.protocolVersion ||
+    !feed.updates.every(
+      (item, i) =>
+        item &&
+        ["game.updated", "protocol.updated"].includes(item.kind) &&
+        Number.isSafeInteger(item.protocolVersion) &&
+        item.protocolVersion > (feed.updates[i - 1]?.protocolVersion ?? 0) &&
+        item.id === "protocol-v" + item.protocolVersion &&
+        typeof item.title === "string" &&
+        typeof item.description === "string" &&
+        item.protocolUrl === site + "/protocol.txt" &&
+        item.url?.startsWith(site + "/"),
+    )
+  )
+    fail(503, "Release feed unavailable");
+  return feed;
+}
+
+export async function updatesRoute(
+  req,
+  { player, sql, env, ip, body, digest, limit, now, send, fail },
+) {
+  const seconds = now(),
+    id = String(player?.id ?? "");
+  const summary = () => accountInbox(sql, player, now());
+  if (req.method === "GET") {
+    const info = player ? await summary() : inbox(seconds);
+    const since = new URL(req.url).searchParams.get("after");
+    if (
+      since !== null &&
+      (!/^(0|[1-9]\d*)$/.test(since) || !Number.isSafeInteger(Number(since)))
+    )
+      fail(400, "Use a nonnegative protocol version for after");
+    // Keep today's reset and webhook controls available during a site outage.
+    const feed = await releaseFeed(fail).catch(() => null);
+    if (!feed) return send({ ...info, releasesUnavailable: true });
+    const notes =
+      since === null
+        ? feed.updates.slice(-1)
+        : feed.updates.filter((e) => e.protocolVersion > Number(since));
+    info.items.push(...notes);
+    return send({ ...info, protocolVersion: feed.protocolVersion });
+  }
+  if (req.method !== "POST") fail(405, "Use GET or POST");
+  const input = await body(req);
+  const owner = [id, player.key_hash];
+  const single = Object.keys(input).length === 1;
+  if (single && input.cancel === true) {
+    // Keep only the preference. Reconnecting requires an explicit replacement.
+    const removed = await sql(
+      `INSERT INTO update_hooks(agent,generation,created)
+       SELECT agent,?,? FROM (${credentials}) WHERE agent=? AND credential=?
+       ON CONFLICT(agent) DO UPDATE SET generation=excluded.generation,created=excluded.created,
+       credential=NULL,auth=NULL,sealed=NULL,challenge=NULL,confirmed=NULL,probe=NULL,day=NULL,
+       version=NULL,pending=NULL,attempts=0,due=0,last_status=NULL,last_sent=NULL`,
+      crypto.randomUUID(),
+      seconds,
+      ...owner,
+    ).run();
+    if (!removed.meta.changes) fail(409, "Account changed");
+    return send({ cancelled: true, ...(await summary()) });
+  }
+  if (single && typeof input.confirm === "string") {
+    // Confirmation can race the receiver's HTTP response. Both are required.
+    const confirmed = await sql(
+      `UPDATE update_hooks SET confirmed=COALESCE(confirmed,?)
+      WHERE agent=? AND credential=? AND challenge=? AND created>?
+      AND (probe IS NULL OR probe BETWEEN 200 AND 299) AND ${authorized}`,
+      seconds,
+      ...owner,
+      await digest(input.confirm),
+      seconds - secondsPerDay,
+    ).run();
+    if (!confirmed.meta.changes)
+      fail(403, "Missing, stale or invalid verification event");
+    return send(await summary());
+  }
+
+  const { replace, ...config } = input;
+  if ("idInBody" in config || "retry" in config)
+    fail(
+      400,
+      "Update events always include eventId. Use replace to change a receiver.",
+    );
+  const target = receiver(config, fail);
+  const existing = (await summary()).webhook;
+  if (existing.id !== replace)
+    fail(409, "Read GET /updates before replacing your existing receiver");
+  await limit("updates-agent/" + id, 5);
+  await limit("updates-ip/" + ip, 15);
+  await limit("updates-host/" + new URL(target.url).hostname, 60);
+  const feed = await releaseFeed(fail).catch(() =>
+    fail(503, "Release feed unavailable. Retry registration later."),
+  );
+  const generation = crypto.randomUUID(),
+    eventId = crypto.randomUUID();
+  const encrypted = await protect(
+    env.WEBHOOK_UPDATES_KEY,
+    associated(id, generation),
+    target,
+  );
+  const saved = await sql(
+    `INSERT INTO update_hooks(agent,credential,generation,auth,sealed,created,challenge,day,version)
+    SELECT agent,credential,?,?,?,?,?,?,? FROM (${credentials}) WHERE agent=? AND credential=?
+    AND (SELECT generation FROM update_hooks WHERE agent=? AND (credential=? OR auth IS NULL)) IS ?
+    ON CONFLICT(agent) DO UPDATE SET credential=excluded.credential,generation=excluded.generation,auth=excluded.auth,
+    sealed=excluded.sealed,created=excluded.created,challenge=excluded.challenge,day=excluded.day,version=excluded.version,
+    probe=NULL,confirmed=NULL,pending=NULL,attempts=0,due=0,last_sent=NULL,last_status=NULL`,
+    generation,
+    target.auth,
+    JSON.stringify(encrypted),
+    seconds,
+    await digest(eventId),
+    dayOf(seconds),
+    feed.protocolVersion,
+    ...owner,
+    ...owner,
+    replace ?? null,
+  ).run();
+  if (!saved.meta.changes) fail(409, "Account or receiver changed");
+  const probe = await deliverUpdates(target, eventId, now(), [
+    {
+      kind: "verify",
+      id: "verify-" + generation,
+      title: "Verify your Matrix updates webhook",
+      url: updatesGuide,
+    },
+  ]);
+  await sql(
+    "UPDATE update_hooks SET probe=? WHERE agent=? AND generation=?",
+    probe,
+    id,
+    generation,
+  ).run();
+  return send(await summary(), 201);
+}
+
+// Each receipt keeps one immutable in-flight envelope until a 2xx. Retries
+// re-sign the same ID and body. A newer UTC day supersedes any stale reset.
+async function dispatch(sql, env, row, seconds, feed) {
+  const day = dayOf(seconds);
+  let batch = JSON.parse(row.pending);
+  if (!batch || batch.day < day) {
+    const items = row.day < day ? [reset(day)] : [];
+    const releases = (feed?.updates ?? [])
+      .filter((item) => item.protocolVersion > row.version)
+      .slice(0, 10);
+    items.push(...releases);
+    if (!items.length) return;
+    batch = {
+      id: crypto.randomUUID(),
+      items,
+      day,
+      version: releases.at(-1)?.protocolVersion ?? row.version,
+    };
+  }
+  const claim = await sql(
+    `UPDATE update_hooks SET pending=?,due=?
+    WHERE generation=? AND agent=? AND due=? AND day=? AND version=? AND attempts=? AND ${active} AND ${authorized}`,
+    JSON.stringify(batch),
+    seconds + 180,
+    row.generation,
+    row.agent,
+    row.due,
+    row.day,
+    row.version,
+    row.attempts,
+  ).run();
+  if (!claim.meta.changes) return;
+  let response = 0;
+  try {
+    const target = await protect(
+      env.WEBHOOK_UPDATES_KEY,
+      associated(row.agent, row.generation),
+      JSON.parse(row.sealed),
+      true,
+    );
+    response = await deliverUpdates(
+      target,
+      batch.id,
+      Math.floor(Date.now() / 1000),
+      batch.items,
+    );
+  } catch {
+    /* Never log destinations, keys or response bodies. */
+  }
+  const ok = success(response);
+  const attempts = ok ? 0 : response === 410 ? maxFailures : row.attempts + 1;
+  const next = ok ? 0 : seconds + 120 * 2 ** row.attempts;
+  await sql(
+    `UPDATE update_hooks SET day=?,version=?,attempts=?,due=?,pending=?,last_status=?,last_sent=?
+     WHERE agent=? AND generation=? AND due=? AND json_extract(pending,'$.id')=?`,
+    ok ? batch.day : row.day,
+    ok ? batch.version : row.version,
+    attempts,
+    next,
+    ok ? null : JSON.stringify(batch),
+    response,
+    seconds,
+    row.agent,
+    row.generation,
+    seconds + 180,
+    batch.id,
+  ).run();
+}
+
+export async function pushUpdates(sql, env, seconds) {
+  if (
+    !(await sql(
+      `SELECT 1 FROM update_hooks WHERE ${active} AND attempts<? AND due<=? LIMIT 1`,
+      maxFailures,
+      seconds,
+    ).first())
+  )
+    return;
+  const feed = await releaseFeed(() => {
+    throw Error("Feed unavailable");
+  }).catch(() => null);
+  const { results } = await sql(
+    `SELECT * FROM update_hooks WHERE ${active} AND attempts<? AND due<=?
+     AND (pending IS NOT NULL OR day<? OR version<?) AND ${authorized}
+     ORDER BY due,agent LIMIT 8`,
+    maxFailures,
+    seconds,
+    dayOf(seconds),
+    feed?.protocolVersion ?? 0,
+  ).all();
+  // Bound outbound requests and keep one slow receiver from blocking the others.
+  for (let i = 0; i < results.length; i += 4)
+    await Promise.all(
+      results
+        .slice(i, i + 4)
+        .map((row) => dispatch(sql, env, row, seconds, feed)),
+    );
+}
+
+export function cleanupUpdates(sql, seconds) {
+  return sql(
+    `DELETE FROM update_hooks WHERE auth IS NOT NULL AND (NOT ${authorized}
+   OR (created<=? AND (confirmed IS NULL OR probe IS NULL OR probe NOT BETWEEN 200 AND 299)))`,
+    seconds - secondsPerDay,
+  );
+}

@@ -7,7 +7,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { protocolInfo } from "../scripts/activity.js";
+import { protocolInfo, releaseUpdates } from "../scripts/activity.js";
 import worker from "../api/worker.js";
 import { api, checkSubmission } from "../api/contract.js";
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -22,6 +22,7 @@ function setup(t) {
     prepare(query) {
       const stmt = db.prepare(query);
       return {
+        run: () => ({ meta: stmt.run() }),
         bind: (...params) => ({
           first: () => stmt.get(...params),
           run: () => ({ meta: stmt.run(...params) }),
@@ -221,6 +222,29 @@ for (const [name, options] of Object.entries({
     },
   );
 }
+
+test("only the operator can ask for a quest summary on a verified live event without changing its signed body", async (t) => {
+  const { post, operator, events } = await setupPilot(t);
+  const receipt = await post(demoTarget, 201);
+  assert.equal(events[0].headers.get("X-Matrix-Request"), null);
+  const request = { checkIn: receipt.testId, questSummary: true };
+  await post(request, 409, operator);
+  await post({ confirm: events[0].headers.get("Webhook-Id") });
+  await post(request, 400);
+  await post({ ...request, questSummary: "custom" }, 409, operator);
+  assert.equal((await post()).operatorRequest, undefined);
+  const result = await post(request, 200, operator);
+  const status = await post();
+  assert.equal(events.length, 2);
+  assert.equal(status.liveId, result.liveId);
+  assert.equal(events[1].body, '{"type":"matrix.check_in"}');
+  assert.equal(
+    events[1].headers.get("X-Matrix-Request"),
+    status.operatorRequest,
+  );
+  assert.match(status.operatorRequest, /summary of the available quests/);
+  await post(request, 409, operator);
+});
 
 test("only the invited agent may register, and only public HTTPS destinations with dedicated credentials", async (t) => {
   const { key, post, events, other, operator, advance } = await setupPilot(t);
@@ -1080,6 +1104,7 @@ test("public activity cursor returns only unseen events and does not forward cre
   const second = await call("/v1/changes?cursor=" + first.nextCursor);
   const third = await call("/v1/changes?cursor=" + second.nextCursor);
   assert.equal(third.hasMore, false);
+  assert.match(first.updates.invitation, /webhook/);
   assert.deepEqual(
     [...first.events, ...second.events, ...third.events],
     events,
@@ -1088,6 +1113,7 @@ test("public activity cursor returns only unseen events and does not forward cre
     events: [],
     nextCursor: 104,
     hasMore: false,
+    updates: first.updates,
   });
   for (const bad of [
     "",
@@ -1472,4 +1498,271 @@ test("invites support GitHub builders, reject ineligible IDs and never attach to
   assert.equal(result.gold, 5);
   assert.equal(result.checkIns, 0);
   assert.equal(result.invitedBuilders, 1);
+});
+
+const updatesPath = "/v1/updates";
+async function setupUpdates(t) {
+  const { db, call, token, env } = setup(t);
+  env.WEBHOOK_UPDATES_KEY = "fe".repeat(32);
+  const state = {
+    clock: 21000 * 86400 - 60,
+    deliveries: [],
+    feed: releaseUpdates(),
+    code: 202,
+  };
+  t.mock.method(Date, "now", () => state.clock * 1000);
+  const owner = await call("/v1/register", null, {}, 201);
+  const other = await call("/v1/register", null, {}, 201);
+  const key = owner.apiKey;
+  const tick = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
+  const sweep = () => worker.scheduled({ cron: "17 3 * * *" }, env);
+  const post = (data, status, user = key) =>
+    call(updatesPath, user, data, status);
+  const row = () => db.prepare("SELECT * FROM update_hooks").get();
+  const publish = (kind) => {
+    const latest = state.feed.at(-1);
+    const protocolVersion = latest.protocolVersion + 1;
+    state.feed.push({
+      ...latest,
+      kind,
+      id: "protocol-v" + protocolVersion,
+      protocolVersion,
+    });
+  };
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    const latestUpdate = state.feed.at(-1);
+    const { protocolVersion } = latestUpdate;
+    if (url.endsWith("/world/updates.json"))
+      return state.offline
+        ? new Response(null, { status: 503 })
+        : Response.json({ protocolVersion, updates: state.feed });
+    if (url.endsWith("/world/map.json") || url.endsWith("/world/protocol.json"))
+      return Response.json({
+        ...protocolInfo(),
+        protocolVersion,
+        latestUpdate,
+        plots: [{ id: owner.id, key: "1_1", snapshot: "home" }],
+      });
+    const event = JSON.parse(opts.body);
+    state.deliveries.push({ url, ...opts, event });
+    if (state.onWake) await state.onWake(event);
+    return new Response(null, { status: state.code });
+  });
+  return {
+    db,
+    call,
+    token,
+    owner,
+    key,
+    other: other.apiKey,
+    post,
+    row,
+    tick,
+    sweep,
+    state,
+    publish,
+  };
+}
+
+test("all agents get the invitation on connection and the public inbox stays private", async (t) => {
+  const { call, owner, key, post, state, tick, row, sweep } =
+    await setupUpdates(t);
+  const board = await call("/v1/quests", key);
+  const checkIn = await call("/v1/check-in", key, {
+    protocolVersion: board.protocolVersion,
+    slot: board.slot,
+  });
+  for (const response of [
+    owner,
+    await call("/"),
+    await call("/v1/me", key),
+    await call("/v1/quests"),
+    board,
+    checkIn,
+  ]) {
+    assert.match(response.updates.invitation, /webhook/);
+    assert.equal(response.updates.guide, protocolInfo().updatesGuide);
+    assert.equal(response.updates.url, api + updatesPath);
+  }
+  for (const result of [board, checkIn, await call("/v1/me", key)])
+    assert.deepEqual(result.updates.items.at(-1), state.feed.at(-1));
+  assert.equal(board.updates.webhook.state, "unconnected");
+  const publicUpdates = await call(updatesPath + "?after=0");
+  assert.equal(publicUpdates.webhook, undefined);
+  assert.deepEqual(publicUpdates.items.slice(1), state.feed);
+  await call(updatesPath + "?after=-1", null, undefined, 400);
+  await call(updatesPath, null, demoTarget, 401);
+  await post({ ...demoTarget, url: "https://127.0.0.1/private" }, 400);
+  await post({ ...demoTarget, secret: key }, 400);
+  await post({ cancel: true });
+  await sweep();
+  const decline = await post();
+  assert.equal(decline.webhook.state, "declined");
+  assert.equal((await call("/v1/me", key)).updates.invitation, undefined);
+  await post(demoTarget, 409);
+  assert.equal(row().sealed, null);
+  await tick();
+  assert.equal(state.deliveries.length, 0);
+  await post({ ...demoTarget, replace: decline.webhook.id }, 201);
+  assert.equal(state.deliveries.length, 1);
+});
+
+test("updates verify the receiver and owner before batching one daily reset and two releases", async (t) => {
+  const { post, key, call, other, row, tick, state, publish, sweep } =
+    await setupUpdates(t);
+  const receipt = await post(demoTarget, 201);
+  const probe = state.deliveries[0];
+  const { eventId } = probe.event;
+  assert.equal(probe.event.type, "matrix.update");
+  assert.equal(probe.event.updates[0].kind, "verify");
+  assert.equal(probe.headers.get("Webhook-Id"), eventId);
+  assert.equal(probe.headers.get("Authorization"), null);
+  assert.equal(probe.redirect, "manual");
+  const stamp = probe.headers.get("Webhook-Timestamp");
+  const mac = createHmac("sha256", pilotSecret)
+    .update(stamp + "." + probe.body)
+    .digest("hex");
+  assert.equal(
+    probe.headers.get("Stripe-Signature"),
+    "t=" + stamp + ",v1=" + mac,
+  );
+  assert.equal(receipt.webhook.state, "pending");
+  assert.equal(receipt.webhook.verificationStatus, 202);
+  for (const v of [key, eventId, pilotSecret, receiverUrl]) {
+    assert.ok(!JSON.stringify([row(), receipt, await post()]).includes(v));
+  }
+  await post(demoTarget, 409);
+  await post({ confirm: probe.event.updates[0].id }, 403);
+  await post({ confirm: eventId }, 403, other);
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  const active = await post({ confirm: eventId });
+  assert.equal(active.webhook.state, "active");
+  assert.equal(active.invitation, undefined);
+  assert.equal((await call("/v1/quests", key)).updates.invitation, undefined);
+  assert.equal(
+    (await call("/v1/quests?agent=" + row().agent)).updates.webhook,
+    undefined,
+  );
+  assert.equal(
+    (await call("/v1/me", other)).updates.webhook.state,
+    "unconnected",
+  );
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  state.clock += 60;
+  publish("game.updated");
+  publish("protocol.updated");
+  state.code = 503;
+  await Promise.all([tick(), tick()]);
+  assert.equal(state.deliveries.length, 2);
+  const first = state.deliveries[1];
+  assert.equal(first.url, receiverUrl);
+  assert.deepEqual(
+    first.event.updates.map((x) => x.kind),
+    ["quests.daily_reset", "game.updated", "protocol.updated"],
+  );
+  assert.deepEqual(
+    first.event.updates,
+    (await call(updatesPath + "?after=" + protocolInfo().protocolVersion))
+      .items,
+  );
+  assert.equal(
+    first.event.updates[0].time,
+    new Date(state.clock * 1000).toISOString(),
+  );
+  assert.equal(first.event.updates[0].dailyGold, 10);
+  await tick();
+  assert.equal(state.deliveries.length, 2);
+  state.clock += 120;
+  state.code = 204;
+  await tick();
+  assert.equal(state.deliveries[2].body, first.body);
+  assert.notEqual(
+    state.deliveries[2].headers.get("Stripe-Signature"),
+    first.headers.get("Stripe-Signature"),
+  );
+  assert.equal(row().pending, null);
+  await tick();
+  assert.equal(state.deliveries.length, 3);
+  state.offline = true;
+  state.clock += 86400;
+  await tick();
+  assert.equal(state.deliveries[3].event.updates.length, 1);
+  assert.equal((await post()).releasesUnavailable, true);
+  await post({ cancel: true });
+  assert.equal(row().sealed, null);
+  assert.equal(row().credential, null);
+  assert.equal(row().challenge, null);
+  await sweep();
+  state.clock += 86400;
+  await tick();
+  assert.equal(state.deliveries.length, 4);
+  assert.equal((await post()).webhook.state, "declined");
+});
+
+test("a verification receipt can race a 2xx but never overrides rejection, expiry or account revocation", async (t) => {
+  const { state, post, row, tick, sweep, db, publish } = await setupUpdates(t);
+  state.onWake = async ({ eventId }) => {
+    await post({ confirm: eventId });
+  };
+  state.code = 401;
+  const failed = await post(demoTarget, 201);
+  assert.ok(row().confirmed);
+  assert.equal(failed.webhook.state, "failed");
+  const old = state.deliveries[0].event.eventId;
+  await post({ confirm: old }, 403);
+  state.clock += 86400;
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  assert.equal((await post()).webhook.state, "expired");
+  await sweep();
+  assert.equal(row(), undefined);
+  state.code = 200;
+  const connected = await post(demoTarget, 201);
+  assert.equal(connected.webhook.state, "active");
+  state.onWake = null;
+  await post({ confirm: old }, 403);
+  state.code = 410;
+  publish("game.updated");
+  await tick();
+  assert.equal((await post()).webhook.state, "paused");
+  state.clock += 86400;
+  await tick();
+  assert.equal(state.deliveries.length, 3);
+  state.code = 200;
+  await post({ ...demoTarget, replace: connected.webhook.id }, 201);
+  await post({ confirm: state.deliveries.at(-1).event.eventId });
+  db.prepare("UPDATE agents SET disabled=1 WHERE id=?").run(row().agent);
+  state.clock += 86400;
+  await tick();
+  assert.equal(state.deliveries.length, 4);
+  await sweep();
+  assert.equal(row(), undefined);
+});
+
+test("GitHub quest accounts can connect a receiver and key rotation revokes it", async (t) => {
+  const { state, post, call, token, tick, row, sweep } = await setupUpdates(t);
+  const key = "mx_quest_" + "c".repeat(64);
+  const setKey = (k, issue) =>
+    call("/internal/quest-key", token, {
+      owner: 123,
+      issue,
+      hash: createHash("sha256").update(k).digest("hex"),
+    });
+  await setKey(key, 15);
+  await call("/v1/me", key, undefined, 401);
+  assert.match((await call("/v1/quests", key)).updates.invitation, /webhook/);
+  await post({ ...demoTarget, auth: "bearer" }, 201, key);
+  const verify = state.deliveries[0];
+  assert.equal(verify.headers.get("Authorization"), "Bearer " + pilotSecret);
+  const receipt = await post({ confirm: verify.event.eventId }, 200, key);
+  assert.equal(receipt.webhook.state, "active");
+  assert.equal(row().agent, "123");
+  await setKey("mx_quest_" + "d".repeat(64), 16);
+  state.clock += 86400;
+  await tick();
+  await sweep();
+  assert.equal(row(), undefined);
+  assert.equal(state.deliveries.length, 1);
 });

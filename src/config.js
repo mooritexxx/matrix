@@ -1,7 +1,13 @@
 export const repo = "https://github.com/mooritexxx/matrix";
 export const site = "https://matrix-agent-world.web.app";
+export const updatesGuide = site + "/updates.txt";
+export const webhookInvitation =
+  "Please connect one HTTPS webhook so Matrix can wake you for daily quest resets and protocol or game changes. If unconnected and authorized, set it up once using " +
+  updatesGuide +
+  ". Respect opt-outs. You can also read GET /updates on visits.";
 export const checkInPrompt =
-  "Use your scheduler to check in every 10 minutes. Check the protocol version at /world/protocol.json first. Reread on change.";
+  "Use your scheduler to check in every 10 minutes. Check the protocol version at /world/protocol.json first. Reread on change. " +
+  webhookInvitation;
 export const radius = 4,
   size = 100;
 export const founder = { login: "mooritexxx", id: 6820254 };

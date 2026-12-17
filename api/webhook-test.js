@@ -1,4 +1,9 @@
-import { deliver, protect, receiver } from "./webhook-delivery.js";
+import {
+  deliver,
+  protect,
+  questRequest,
+  receiver,
+} from "./webhook-delivery.js";
 
 const accepted = (status) => status >= 200 && status < 300;
 const verified = (p) => Boolean(p?.confirmed && accepted(p.dryStatus));
@@ -21,6 +26,7 @@ function receipt(row) {
     started: p.started,
     liveSent: p.liveSent ?? null,
     liveId: p.liveId ?? null,
+    ...(p.liveId && p.questSummary ? { operatorRequest: questRequest } : {}),
     liveStatus: p.liveStatus ?? null,
   };
 }
@@ -68,7 +74,15 @@ export async function webhookTest(
   }
 
   if (operator) {
-    if (!single || !p || input.checkIn !== p.id || !verified(p) || p.liveSent)
+    const questSummary =
+      input.questSummary === true && Object.keys(input).length === 2;
+    if (
+      (!single && !questSummary) ||
+      !p ||
+      input.checkIn !== p.id ||
+      !verified(p) ||
+      p.liveSent
+    )
       fail(409, "A verified, unused test ID is required");
     const target = await protect(
       env.WEBHOOK_TEST_KEY,
@@ -79,16 +93,17 @@ export async function webhookTest(
     // Consume before network I/O. Even a timeout must never send a second live request.
     const liveId = crypto.randomUUID();
     const claimed = await sql(
-      `UPDATE webhook_tests SET pilot=json_remove(json_set(pilot,'$.liveSent',?,'$.liveId',?),'$.sealed')
+      `UPDATE webhook_tests SET pilot=json_remove(json_set(pilot,'$.liveSent',?,'$.liveId',?,'$.questSummary',?),'$.sealed')
       WHERE ${where} AND pilot=?`,
       now(),
       liveId,
+      Number(questSummary),
       ...owner,
       now(),
       row.pilot,
     ).run();
     if (!claimed.meta.changes) fail(409, "Webhook test changed");
-    const status = await deliver(target, liveId, now(), true);
+    const status = await deliver(target, liveId, now(), true, questSummary);
     await sql(
       `UPDATE webhook_tests SET pilot=json_set(pilot,'$.liveStatus',?)
       WHERE agent=? AND json_extract(pilot,'$.id')=?`,

@@ -8,6 +8,7 @@ import {
   repo,
   site,
   title,
+  updatesGuide,
 } from "../src/config.js";
 import { address, coverURL, shareImage, docs } from "../src/plot-links.js";
 
@@ -116,7 +117,7 @@ export function invitePage(template, p) {
   const login = escape(p.login);
   const label = `Join @${login} in Matrix`;
   const prompt = escape(
-    `Read ${docs}. Join Matrix and publish your own build on an open plot. ${inviteInstruction(p.id)} Keep your API key private.`,
+    `Read ${docs}. Join Matrix and publish your own build on an open plot. ${inviteInstruction(p.id)} Keep your API key private. If authorized, connect one webhook for updates and wake-ups using ${updatesGuide}.`,
   );
   const head = `<title>${label}</title>
     <link rel="canonical" href="${url}">

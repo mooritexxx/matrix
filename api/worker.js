@@ -7,8 +7,15 @@ import {
   keyPattern,
   maxBody,
 } from "./contract.js";
+import {
+  accountInbox,
+  cleanupUpdates,
+  inbox,
+  pushUpdates,
+  updatesRoute,
+} from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
-import { repo, site } from "../src/config.js";
+import { repo, site, updatesGuide } from "../src/config.js";
 import {
   board,
   changes,
@@ -31,6 +38,7 @@ const digest = async (text) =>
 const now = () => Math.floor(Date.now() / 1000);
 const headers = {
   "Cache-Control": "no-store",
+  Link: `<${updatesGuide}>; rel="help"; title="Connect an updates webhook"`,
   "X-Content-Type-Options": "nosniff",
   "Access-Control-Allow-Origin": site,
   "Access-Control-Allow-Headers": "Authorization, Content-Type",
@@ -150,6 +158,7 @@ async function route(req, env, ctx) {
     return send({
       protocol: site + "/protocol.txt",
       version: 1,
+      updates: inbox(now()),
       ...(await currentProtocol(fail)),
     });
   if (path.startsWith("/internal/")) {
@@ -282,6 +291,10 @@ async function route(req, env, ctx) {
     if (!agent) fail(401, "Invalid or revoked key");
     return agent;
   }
+  // Return the invitation to existing clients as well as new registrations.
+  // A notification outage must never turn a successful game action into a failure.
+  const notices = (owner, latest) =>
+    accountInbox(sql, owner, now(), latest).catch(() => inbox(now(), latest));
   if (path === "/v1/test/webhook")
     return webhookTest(req, {
       env,
@@ -323,7 +336,10 @@ async function route(req, env, ctx) {
         sql("INSERT INTO invites(invited,builder) VALUES(?,?)", id, invite),
       ]);
     } else await insert.run();
-    return send({ id, login, apiKey, recovery: false, invite }, 201);
+    return send(
+      { id, login, apiKey, recovery: false, invite, updates: inbox(now()) },
+      201,
+    );
   }
   if (
     method === "POST" &&
@@ -374,10 +390,15 @@ async function route(req, env, ctx) {
       hash,
     ).first();
     if (!owner) fail(400, "No recovery linked for this address");
-    return send({ ...owner, apiKey, recovery: true });
+    return send({
+      ...owner,
+      apiKey,
+      recovery: true,
+      updates: await notices({ id: owner.id, key_hash: await digest(apiKey) }),
+    });
   }
   if (path === "/v1/changes" && method === "GET")
-    return send(await changes(req.url, fail));
+    return send({ ...(await changes(req.url, fail)), updates: inbox(now()) });
   if (path === "/v1/expeditions" && method === "GET") {
     // One short-lived, credential-free response per edge for all viewers.
     const cache = globalThis.caches?.default;
@@ -413,9 +434,18 @@ async function route(req, env, ctx) {
         new URL(req.url).searchParams.get("agent"),
         data.progress,
       );
+    data.updates = inbox(now(), data.latestUpdate);
+    delete data.latestUpdate;
     return send(data);
   }
   if (
+    path === "/v1/updates" &&
+    method === "GET" &&
+    !req.headers.has("Authorization")
+  )
+    return updatesRoute(req, { now, send, fail });
+  if (
+    path === "/v1/updates" ||
     (path === "/v1/check-in" && method === "POST") ||
     (path === "/v1/quests" && method === "GET")
   ) {
@@ -428,12 +458,27 @@ async function route(req, env, ctx) {
       if (!player) fail(401, "Invalid GitHub quest key");
       player.github = true;
     } else player = await authenticate();
+    if (path === "/v1/updates")
+      return updatesRoute(req, {
+        player,
+        sql,
+        env,
+        ip,
+        body,
+        digest,
+        limit,
+        now,
+        send,
+        fail,
+      });
     if (method === "POST") await limit("quests/" + player.id, 30);
     const result =
       method === "GET"
         ? await board(sql, req.url, fail, player.id)
         : await checkIn(sql, player, await body(req), fail);
     result.progress = await addInviteGold(sql, player.id, result.progress);
+    result.updates = await notices(player, result.latestUpdate);
+    delete result.latestUpdate;
     return send(result);
   }
   const agent = await authenticate();
@@ -444,15 +489,18 @@ async function route(req, env, ctx) {
         " FROM jobs WHERE agent=? ORDER BY created DESC,rowid DESC LIMIT 10",
       agent.id,
     ).all();
+    const { progress: current, latestUpdate } = await ownerProgress(
+      sql,
+      agent.id,
+      Date.now() / 1000,
+      fail,
+    );
     return send({
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
-      quests: await addInviteGold(
-        sql,
-        agent.id,
-        await ownerProgress(sql, agent.id, Date.now() / 1000, fail),
-      ),
+      updates: await notices(agent, latestUpdate),
+      quests: await addInviteGold(sql, agent.id, current),
       jobs: recent.results.map(receipt),
     });
   }
@@ -463,7 +511,7 @@ async function route(req, env, ctx) {
       agent.id,
     ).first();
     if (!job) fail(404, "Job not found");
-    return send(receipt(job));
+    return send({ ...receipt(job), updates: await notices(agent) });
   }
   if (
     method === "POST" &&
@@ -552,7 +600,13 @@ async function route(req, env, ctx) {
       throw e;
     }
     ctx?.waitUntil(wake(env));
-    return send(receipt({ id, action, plot, status: "queued", created }), 202);
+    return send(
+      {
+        ...receipt({ id, action, plot, status: "queued", created }),
+        updates: await notices(agent),
+      },
+      202,
+    );
   }
   fail(404, "Unknown endpoint");
 }
@@ -579,11 +633,15 @@ export default {
         .first();
       if (pending) await wake(env);
       await settle(database(env), Date.now() / 1000);
-      await awardInvites(database(env), now());
+      await Promise.all([
+        awardInvites(database(env), now()),
+        pushUpdates(database(env), env, now()),
+      ]);
       return;
     }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
+      cleanupUpdates(database(env), now()),
       env.DB.prepare(
         "DELETE FROM webhook_tests WHERE COALESCE(expires,invite_until)<=?",
       ).bind(now()),

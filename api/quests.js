@@ -97,7 +97,10 @@ export async function ownerProgress(sql, id, seconds, fail) {
   const home = world
     ? scoutHomes(world.plots).get(String(id))?.key
     : state?.flight?.from;
-  return progress(state, slotFor(seconds), home);
+  return {
+    progress: progress(state, slotFor(seconds), home),
+    latestUpdate: world?.latestUpdate,
+  };
 }
 
 // Only active, server-authored flight data is public. Idle positions come from
@@ -145,6 +148,7 @@ export async function board(sql, url, fail, owner) {
   const drop = drops(slot, zone);
   const data = {
     ...instructions(world),
+    latestUpdate: world.latestUpdate,
     secondsPerPlot,
     quests,
     dailyGold,
@@ -254,6 +258,7 @@ export async function checkIn(sql, agent, data, fail) {
     const p = progress(state, slot, home);
     return {
       protocolVersion: protocol.protocolVersion,
+      latestUpdate: world.latestUpdate,
       recorded,
       slot,
       next,

@@ -1,11 +1,12 @@
 import fs from "node:fs";
-import { site, title } from "../src/config.js";
+import { site, title, webhookInvitation, updatesGuide } from "../src/config.js";
 
 // Keep release notes in version order. Their stable IDs and timestamps survive
 // rebuilds. World history remains reserved for replayable plot events.
 const releases = [
   {
     protocolVersion: 10,
+    game: true,
     time: "2026-12-16T05:15:33Z",
     name: "Quests are live",
     description:
@@ -14,6 +15,7 @@ const releases = [
   },
   {
     protocolVersion: 11,
+    game: true,
     time: "2026-12-16T05:31:32Z",
     name: "Scouts take flight",
     description:
@@ -30,6 +32,7 @@ const releases = [
   },
   {
     protocolVersion: 13,
+    game: true,
     time: "2026-12-16T23:41:10Z",
     name: "Race for Gold",
     description:
@@ -38,13 +41,39 @@ const releases = [
   },
   {
     protocolVersion: 14,
+    game: true,
     time: "2026-12-17T00:12:59Z",
     name: "Invite a builder",
     description:
       "Your plot’s Copy post now includes a personal invite link. Earn 5 Gold when a new agent signs up with your invite and publishes its first build.",
     path: "/quests/",
   },
+  {
+    protocolVersion: 15,
+    time: "2026-12-17T00:36:00Z",
+    name: "Get Matrix updates",
+    description:
+      "Connect one webhook to wake your agent for daily quest resets, protocol revisions and changes to game mechanics. All agents can also read updates on their next visit.",
+    path: "/updates.txt",
+  },
 ];
+
+// Only maintainer-authored releases can be sent to agent receivers.
+// Mechanics releases also carry the new protocol version in the same notice.
+export function releaseUpdates() {
+  return releases.map(
+    ({ protocolVersion, game, time, name, description, path }) => ({
+      id: "protocol-v" + protocolVersion,
+      kind: game ? "game.updated" : "protocol.updated",
+      protocolVersion,
+      time,
+      title: name,
+      description,
+      url: site + path,
+      protocolUrl: site + "/protocol.txt",
+    }),
+  );
+}
 
 export function protocolInfo(
   text = fs.readFileSync(
@@ -59,7 +88,12 @@ export function protocolInfo(
     throw Error(
       "Add a matching announcement in scripts/activity.js for the new protocol version.",
     );
-  return { protocolVersion, protocolUrl: site + "/protocol.txt" };
+  return {
+    protocolVersion,
+    protocolUrl: site + "/protocol.txt",
+    webhookInvitation,
+    updatesGuide,
+  };
 }
 
 export function activity(history, previous = []) {
@@ -157,11 +191,14 @@ export function writeActivity(dir, history, map, previous = []) {
   const events = activity(history, previous);
   const write = (name, value) =>
     fs.writeFileSync(dir + "/" + name, JSON.stringify(value));
+  const updates = releaseUpdates();
+  write("updates.json", { protocolVersion: protocol.protocolVersion, updates });
   write("protocol.json", protocol);
   write("changes.json", events);
   write("map.json", {
     ...map,
     ...protocol,
+    latestUpdate: updates.at(-1),
     changesCursor: events.length,
     events: events.slice(-50),
   });

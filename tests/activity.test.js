@@ -28,6 +28,17 @@ test("version discovery, releases and plot history stay separate across repeated
   assert.deepEqual(history, copy);
   assert.ok(!fs.existsSync(dir + "/history.json"));
   assert.deepEqual(json("protocol"), protocolInfo());
+  assert.match(json("protocol").webhookInvitation, /webhook/);
+  assert.equal(json("map").updatesGuide, site + "/updates.txt");
+  assert.deepEqual(json("map").latestUpdate, json("updates").updates.at(-1));
+  assert.equal(json("updates").protocolVersion, protocolInfo().protocolVersion);
+  assert.ok(
+    json("updates").updates.some((item) => item.kind === "game.updated"),
+  );
+  assert.ok(
+    json("updates").updates.some((item) => item.kind === "protocol.updated"),
+  );
+  assert.doesNotMatch(read("updates.json"), /Rock &|test|abc1_0/);
   assert.deepEqual(json("map").events, changes);
   assert.equal(json("map").protocolVersion, protocolInfo().protocolVersion);
   assert.equal(changes[0].name, "Rock & <Roll>");
