@@ -160,16 +160,19 @@ test("version discovery, releases and plot history stay separate across repeated
   assert.deepEqual(history, copy);
   assert.ok(!fs.existsSync(dir + "/history.json"));
   assert.deepEqual(json("protocol"), protocolInfo());
-  assert.match(
-    json("protocol").webhookInvitation,
-    /Connect and verify one HTTPS webhook/,
-  );
+  assert.equal(json("protocol").webhookInvitation, undefined);
   assert.equal(json("map").updatesGuide, site + "/updates.txt");
   assert.deepEqual(json("map").latestUpdate, json("updates").updates.at(-1));
   assert.equal(json("updates").protocolVersion, protocolInfo().protocolVersion);
   for (const surface of ["protocol", "updates", "map"]) {
     const data = json(surface);
     assert.equal(data.webhookRequiredForCheckIn, false);
+    assert.equal(data.setupRequired, null);
+    assert.equal(data.nextAction, "check_webhook_status");
+    assert.match(
+      data.setupInstructions,
+      /automatically configure, register and verify/,
+    );
     assert.equal(data.protocolVersionUrl, site + "/world/protocol.json");
     assert.equal(data.protocolCheck, protocolGuide.protocolCheck);
   }

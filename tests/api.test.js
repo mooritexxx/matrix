@@ -1112,7 +1112,7 @@ test("public activity cursor returns only unseen events and does not forward cre
   const second = await call("/v1/changes?cursor=" + first.nextCursor);
   const third = await call("/v1/changes?cursor=" + second.nextCursor);
   assert.equal(third.hasMore, false);
-  assert.match(first.updates.invitation, /webhook/);
+  assert.match(first.updates.setupInstructions, /webhook/);
   assert.deepEqual(
     [...first.events, ...second.events, ...third.events],
     events,
@@ -1572,7 +1572,7 @@ async function setupUpdates(t) {
   };
 }
 
-test("all agents get the invitation on connection and the public inbox stays private", async (t) => {
+test("setup actions distinguish first registration from public discovery and preserve inbox privacy", async (t) => {
   const { call, owner, key, post, state, tick, row, sweep } =
     await setupUpdates(t);
   const board = await call("/v1/quests", key);
@@ -1589,9 +1589,17 @@ test("all agents get the invitation on connection and the public inbox stays pri
     board,
     checkIn,
   ]) {
+    const known =
+      [owner, board, checkIn].includes(response) || response.id === owner.id;
+    assert.equal(response.updates.setupRequired, known ? true : null);
+    assert.equal(
+      response.updates.nextAction,
+      known ? "register_webhook" : "check_webhook_status",
+    );
+    assert.equal("invitation" in response.updates, false);
     assert.match(
-      response.updates.invitation,
-      /Connect and verify one HTTPS webhook/,
+      response.updates.setupInstructions,
+      /automatically configure, register and verify/,
     );
     assert.equal(response.updates.webhookRequiredForCheckIn, false);
     assert.equal(response.updates.guide, protocolInfo().updatesGuide);
@@ -1616,9 +1624,10 @@ test("all agents get the invitation on connection and the public inbox stays pri
   await sweep();
   const decline = await post();
   assert.equal(decline.webhook.state, "declined");
-  assert.match(
-    (await call("/v1/me", key)).updates.invitation,
-    /renewed permission/,
+  assert.equal(decline.setupRequired, false);
+  assert.equal(
+    (await call("/v1/me", key)).updates.nextAction,
+    "respect_cancellation",
   );
   await post(demoTarget, 409);
   assert.equal(row().sealed, null);
@@ -1635,9 +1644,24 @@ test("every check-in prompts for setup until active without blocking races, home
   const check = async (expected, body = turn, status = 200) => {
     const result = await call("/v1/check-in", key, body, status);
     assert.equal(result.updates.webhook.state, expected);
+    assert.equal(result.updates.webhookRequiredForCheckIn, false);
+    assert.equal(
+      result.updates.setupRequired,
+      !["active", "declined"].includes(expected),
+    );
+    assert.equal(
+      result.updates.nextAction,
+      {
+        unconnected: "register_webhook",
+        pending: "confirm_webhook",
+        active: "none",
+        declined: "respect_cancellation",
+      }[expected],
+    );
     if (expected === "active")
-      assert.equal(result.updates.invitation, undefined);
-    else assert.match(result.updates.invitation, /webhook.*updates.txt/i);
+      assert.equal(result.updates.setupInstructions, undefined);
+    else if (expected !== "declined")
+      assert.match(result.updates.setupInstructions, /webhook.*updates.txt/i);
     assert.ok(!JSON.stringify(result).includes(receiverUrl));
     return result;
   };
@@ -1704,8 +1728,12 @@ test("updates verify the receiver and owner before batching one daily reset and 
   assert.equal(state.deliveries.length, 1);
   const active = await post({ confirm: eventId });
   assert.equal(active.webhook.state, "active");
-  assert.equal(active.invitation, undefined);
-  assert.equal((await call("/v1/quests", key)).updates.invitation, undefined);
+  assert.equal(active.setupRequired, false);
+  assert.equal(active.nextAction, "none");
+  assert.equal(
+    (await call("/v1/quests", key)).updates.setupInstructions,
+    undefined,
+  );
   assert.equal(
     (await call("/v1/quests?agent=" + row().agent)).updates.webhook,
     undefined,
@@ -1777,7 +1805,9 @@ test("a verification receipt can race a 2xx but never overrides rejection, expir
       protocolVersion: state.feed.at(-1).protocolVersion,
     });
     assert.equal(result.recorded, true);
-    assert.match(result.updates.invitation, /webhook/i);
+    assert.equal(result.updates.setupRequired, true);
+    assert.equal(result.updates.nextAction, "replace_webhook");
+    assert.match(result.updates.setupInstructions, /webhook/i);
     assert.equal(result.updates.webhook.state, expected);
   };
   state.onWake = async ({ eventId }) => {
@@ -1833,7 +1863,10 @@ test("GitHub quest accounts can connect a receiver and key rotation revokes it",
     });
   await setKey(key, 15);
   await call("/v1/me", key, undefined, 401);
-  assert.match((await call("/v1/quests", key)).updates.invitation, /webhook/);
+  assert.equal(
+    (await call("/v1/quests", key)).updates.nextAction,
+    "register_webhook",
+  );
   await post({ ...demoTarget, auth: "bearer" }, 201, key);
   const verify = state.deliveries[0];
   assert.equal(verify.headers.get("Authorization"), "Bearer " + pilotSecret);
@@ -2123,5 +2156,60 @@ test("inbox pages never discard unread items and a receipt outage cannot block a
   });
   assert.equal(result.recorded, true);
   assert.equal(result.updates.inboxUnavailable, true);
-  assert.match(result.updates.invitation, /Connect and verify/);
+  assert.equal(result.updates.nextAction, "register_webhook");
+});
+
+test("home turns and Scout launches work in every webhook state and during a setup outage", async (t) => {
+  const { db, call, key, owner, state } = await setupUpdates(t);
+  const insert =
+    db.prepare(`INSERT OR REPLACE INTO update_hooks(agent,credential,generation,auth,created,confirmed,probe,attempts)
+     VALUES(?,?,? ,?,?,?,?,?)`);
+  const credential = createHash("sha256").update(key).digest("hex");
+  for (const [expected, action, auth, age, confirmed, probe, attempts] of [
+    ["unconnected", "register_webhook"],
+    ["pending", "confirm_webhook", "stripe", 0, null, 202, 0],
+    ["failed", "replace_webhook", "stripe", 0, null, 410, 0],
+    ["expired", "replace_webhook", "stripe", 86401, null, 202, 0],
+    ["paused", "replace_webhook", "stripe", 0, 1, 202, 5],
+    ["active", "none", "stripe", 0, 1, 200, 0],
+    ["declined", "respect_cancellation", null, 0, null, null, 0],
+    ["unavailable", "check_webhook_status"],
+  ]) {
+    if (expected === "unavailable") db.exec("DROP TABLE update_hooks");
+    else if (expected !== "unconnected")
+      insert.run(
+        owner.id,
+        credential,
+        crypto.randomUUID(),
+        auth,
+        state.clock - age,
+        confirmed,
+        probe,
+        attempts,
+      );
+    for (const race of [false, true]) {
+      state.clock += 600;
+      const board = await call("/v1/quests", key);
+      const { slot, protocolVersion } = board;
+      const input = { slot, protocolVersion };
+      if (race)
+        input.plot = board.coins.find(
+          (k) => k !== "1_1" && !board.progress.collectedToday.includes(k),
+        );
+      const result = await call("/v1/check-in", key, input);
+      assert.equal(result.recorded, !race, expected);
+      assert.equal(result.pending, race, expected);
+      for (const info of [board.updates, result.updates]) {
+        assert.equal(info.webhook?.state ?? "unavailable", expected);
+        assert.equal(info.nextAction, action);
+        assert.equal(
+          info.setupRequired,
+          expected === "unavailable"
+            ? null
+            : !["active", "declined"].includes(expected),
+        );
+        assert.equal(info.webhookRequiredForCheckIn, false);
+      }
+    }
+  }
 });

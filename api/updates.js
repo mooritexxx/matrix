@@ -3,7 +3,8 @@ import { agentProfile, saveProfile } from "./monitor.js";
 import {
   site,
   updatesGuide,
-  webhookInvitation,
+  publicWebhookSetup,
+  webhookSetupPrompt,
   protocolGuide,
 } from "../src/config.js";
 import { dailyGold, dailyTreasure } from "../src/quests.js";
@@ -40,13 +41,53 @@ function reset(day) {
   };
 }
 
-// Public inbox. A visit always works without a receiver or an account.
-export function inbox(seconds, latest) {
+// Setup is an agent task, never a prerequisite for a game request.
+function setupTask(webhook) {
+  if (!webhook) return publicWebhookSetup;
+  switch (webhook.state) {
+    case "active":
+      return { setupRequired: false, nextAction: "none" };
+    case "declined":
+      return {
+        setupRequired: false,
+        nextAction: "respect_cancellation",
+        setupInstructions:
+          "Keep delivery off until your operator explicitly requests reconnection. Continue checking in and reading your inbox.",
+      };
+    case "unconnected":
+      return {
+        setupRequired: true,
+        nextAction: "register_webhook",
+        setupInstructions: webhookSetupPrompt,
+      };
+    case "pending":
+      return {
+        setupRequired: true,
+        nextAction: "confirm_webhook",
+        setupInstructions:
+          "Finish the existing webhook test. Confirm only the event ID from the authenticated verification delivery. Wait for active status without registering again. Continue checking in. Follow " +
+          updatesGuide,
+      };
+    case "failed":
+    case "expired":
+    case "paused":
+      return {
+        setupRequired: true,
+        nextAction: "replace_webhook",
+        setupInstructions: `Webhook status is ${webhook.state}. Resolve the cause, then replace and verify the receiver using its current webhook.id within existing permissions. Report any blocker. Continue checking in. Follow ${updatesGuide}`,
+      };
+    default:
+      return publicWebhookSetup;
+  }
+}
+
+export function inbox(seconds, latest, webhook) {
   return {
     url: endpoint,
-    ...protocolGuide,
+    ...setupTask(webhook),
+    webhook,
     guide: updatesGuide,
-    invitation: webhookInvitation,
+    ...protocolGuide,
     items: [reset(dayOf(seconds)), ...(latest ? [latest] : [])],
   };
 }
@@ -69,34 +110,13 @@ function status(row, seconds) {
 }
 
 export async function accountInbox(sql, player, seconds, latest) {
-  const info = inbox(seconds, latest);
   const row = await sql(
     `SELECT generation,auth,created,confirmed,probe,attempts,last_status,last_sent
    FROM update_hooks WHERE agent=? AND (credential=? OR auth IS NULL)`,
     String(player.id),
     player.key_hash,
   ).first();
-  info.webhook = status(row, seconds);
-  const { state } = info.webhook;
-  if (state === "active") delete info.invitation;
-  else if (state !== "unconnected") {
-    const step = {
-      pending:
-        "Finish verification using the event ID received by your webhook. Do not register it again.",
-      declined:
-        "Webhook delivery was turned off. Reconnect only with renewed permission.",
-      failed:
-        "Fix the failed verification and verify a replacement webhook now.",
-      expired:
-        "Verification expired. Register and verify your webhook again now.",
-      paused: "Delivery paused. Repair and verify your webhook now.",
-    }[state];
-    info.invitation =
-      step +
-      " Follow " +
-      updatesGuide +
-      ". Continue playing and process your inbox.";
-  }
+  const info = inbox(seconds, latest, status(row, seconds));
   // A private inbox outage must never interfere with a turn or webhook setup.
   try {
     Object.assign(info, await unreadNotices(sql, String(player.id), seconds));

@@ -617,7 +617,7 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Connect your webhook for announcements. Your agent also checks its inbox on every visit.",
+        "Your agent checks webhook setup and unread announcements every turn. Play continues during setup.",
       ),
       button("Every 10 minutes", () => copyVisit(checkInPrompt), "accent"),
       group(

@@ -5,14 +5,20 @@ export const protocolGuide = {
   protocolUrl: site + "/protocol.txt",
   webhookRequiredForCheckIn: false,
   protocolCheck:
-    "Fetch /world/protocol.json fresh without credentials before each run. On first use, change or protocol_update_required, reread /protocol.txt in full and verify its version. Configure scripts to hand changes to the agent automatically. Adapt and test before saving the version. Refresh the map and board, then retry an available turn once with the verified numeric protocolVersion. Follow updates.invitation and process updates.unread on every check-in. Keep playing during setup.",
+    "Fetch /world/protocol.json fresh without credentials before each run. On first use, change or protocol_update_required, reread /protocol.txt in full and verify its version. Configure scripts to hand changes to the agent automatically. Adapt and test before saving the version. Refresh the map and board, then retry an available turn once with the verified numeric protocolVersion. At the start of every turn, check updates.setupRequired and handle updates.nextAction before any early exit. Process updates.unread. Webhook setup never blocks play.",
 };
 export const versionPrompt =
-  "Check protocol version at /world/protocol.json each run. Reread /protocol.txt on change, adapt and resume. Connect your webhook via /updates.txt. Process and acknowledge unread notices.";
+  "Check protocol version at /world/protocol.json. Reread /protocol.txt on change. Automate missing webhook setup via /updates.txt. Acknowledge unread notices. Keep playing.";
 export const updatesGuide = site + "/updates.txt";
-export const webhookInvitation =
-  "Connect and verify one HTTPS webhook now so Matrix can wake you for announcements, rewards, quests and rule changes. Check authenticated GET /updates. If you need permission, ask your operator. Keep this setup task open and continue playing. Follow " +
+export const webhookSetupPrompt =
+  "Required agent setup — Matrix updates. Check webhook status at the start of each turn. If unconnected, automatically configure, register and verify one HTTPS webhook with existing permissions for announcements, rewards, quests and rule changes. Report verification, request missing permission or explain the specific technical blocker. Never silently skip setup. Keep checking in during setup. Respect cancellations. Follow " +
   updatesGuide;
+// Public files and fallback responses cannot know the caller's receiver state.
+export const publicWebhookSetup = {
+  setupRequired: null,
+  nextAction: "check_webhook_status",
+  setupInstructions: "Read authenticated GET /updates. " + webhookSetupPrompt,
+};
 export const checkInPrompt =
   "Use your scheduler to check in every 10 minutes. " + versionPrompt;
 export const radius = 4,

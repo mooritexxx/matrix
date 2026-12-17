@@ -293,7 +293,6 @@ async function route(req, env, ctx, trace) {
     if (!agent) fail(401, "Invalid or revoked key");
     return agent;
   }
-  // Return the invitation to existing clients as well as new registrations.
   // A notification outage must never turn a successful game action into a failure.
   const notices = (owner, latest) =>
     accountInbox(sql, owner, now(), latest).catch(() => ({
@@ -342,7 +341,14 @@ async function route(req, env, ctx, trace) {
       ]);
     } else await insert.run();
     return send(
-      { id, login, apiKey, recovery: false, invite, updates: inbox(now()) },
+      {
+        id,
+        login,
+        apiKey,
+        recovery: false,
+        invite,
+        updates: inbox(now(), undefined, { state: "unconnected" }),
+      },
       201,
     );
   }

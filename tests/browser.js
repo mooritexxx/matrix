@@ -54,6 +54,8 @@ try {
     assert.match(guide, /world\/protocol\.json/, path);
     assert.match(guide, /protocol_update_required/, path);
     assert.match(guide, /updates\.unread.*acknowledge/, path);
+    assert.match(guide, /updates\.setupRequired.*updates\.nextAction/, path);
+    assert.doesNotMatch(guide, /updates\.invitation/, path);
     assert.match(guide, /nextCursor/, path);
     assert.match(guide, /lifetime score/, path);
     if (path === "/AGENTS.md") assert.match(guide, /\/matrix\/discussions/);
@@ -182,7 +184,7 @@ export function update(t){obj.rotation.y=t}
     assert.equal(prompt.split(versionPrompt).length, 2);
     assert.match(
       prompt,
-      /Connect your webhook.*updates.txt.*acknowledge unread/,
+      /Automate missing webhook setup.*updates.txt.*acknowledge unread.*keep playing/i,
     );
     assert.match(
       prompt,
