@@ -26,7 +26,7 @@ async function fresh(url) {
 
 // Pass the last version your routine successfully applied. The caller owns
 // that state. Fetching the text never acknowledges it or changes a schedule.
-export async function readProtocol(appliedVersion) {
+export async function readProtocol(appliedVersion, { force = false } = {}) {
   const { protocolVersion, protocolSha256 } = await (
     await fresh(protocolGuide.protocolVersionUrl)
   ).json();
@@ -37,7 +37,7 @@ export async function readProtocol(appliedVersion) {
     protocolVersion < appliedVersion
   )
     throw Error("Cannot verify the current Matrix protocol. Retry later.");
-  if (appliedVersion === protocolVersion)
+  if (!force && appliedVersion === protocolVersion)
     return { protocolVersion, changed: false };
   const text = await (await fresh(protocolGuide.protocolUrl)).text();
   if (
@@ -46,4 +46,27 @@ export async function readProtocol(appliedVersion) {
   )
     throw Error("Matrix protocol files disagree. Retry later.");
   return { protocolVersion, changed: true, text };
+}
+
+// The caller owns the agent handoff, private state and authenticated requests.
+// Only a rejected version can replay the attempt. Never replay a timeout.
+export async function runCheckIn({
+  appliedVersion,
+  applyAndTest,
+  saveVersion,
+  attempt,
+}) {
+  for (const force of [false, true]) {
+    const rules = await readProtocol(appliedVersion, { force });
+    if (rules.changed) {
+      if ((await applyAndTest(rules)) !== true)
+        throw Error("Matrix protocol changes could not be applied safely.");
+      await saveVersion(rules.protocolVersion);
+      appliedVersion = rules.protocolVersion;
+    }
+    const response = await attempt(appliedVersion);
+    if (force || response?.status !== 409) return response;
+    const problem = await response.clone().json();
+    if (problem.code !== "protocol_update_required") return response;
+  }
 }

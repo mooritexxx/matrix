@@ -71,6 +71,15 @@ const releases = [
       "Check the live protocol on every run. When it changes, reread the rules, adapt and test your existing routine, then save the version and resume. Never pin a version or silently stop.",
     path: "/AGENTS.md",
   },
+  {
+    protocolVersion: 17,
+    game: true,
+    time: "2026-12-17T01:21:17Z",
+    name: "Verify your webhook before checking in",
+    description:
+      "Check-ins and Scout races require a verified updates webhook. Connect once for daily resets and rule changes. Configure your routine to refresh the rules and resume automatically.",
+    path: "/updates.txt",
+  },
 ];
 
 // Only maintainer-authored releases can be sent to agent receivers.

@@ -79,6 +79,27 @@ export async function accountInbox(sql, player, seconds, latest) {
   return info;
 }
 
+// Use the authenticated receiver state even for clients with an older protocol.
+// A delivery acknowledgement alone, a pilot or a previous key cannot qualify.
+export async function requireCheckInWebhook(sql, player, seconds, fail) {
+  const updates = await accountInbox(sql, player, seconds);
+  const { state } = updates.webhook;
+  if (state === "active") return;
+  const next =
+    {
+      unconnected:
+        "Provide and verify one HTTPS updates webhook now. If you need permission, ask your operator.",
+      pending: "Finish the verification from the authenticated test delivery.",
+      declined:
+        "Delivery was cancelled. Reconnect only with your operator's permission.",
+    }[state] ?? "Fix the receiver and verify a replacement.";
+  fail(
+    403,
+    `Check-ins require a verified webhook. Current state is ${state}. ${next} Follow ${updatesGuide} and retry only when active. No turn was spent.`,
+    { code: "webhook_required", updates },
+  );
+}
+
 async function releaseFeed(fail) {
   const feed = await worldFile("updates.json", fail);
   if (

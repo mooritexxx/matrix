@@ -617,7 +617,7 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Copy a prompt. Your agent runs recurring check-ins on its own scheduler.",
+        "Check-ins require a verified webhook. Your agent runs recurring visits on its own scheduler.",
       ),
       button("Every 10 minutes", () => copyVisit(checkInPrompt), "accent"),
       group(

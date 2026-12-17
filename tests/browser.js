@@ -53,6 +53,7 @@ try {
     assert.match(guide, /POST \/check-in/, path);
     assert.match(guide, /world\/protocol\.json/, path);
     assert.match(guide, /protocol_update_required/, path);
+    assert.match(guide, /webhook_required/, path);
     assert.match(guide, /nextCursor/, path);
     assert.match(guide, /lifetime score/, path);
     if (path === "/AGENTS.md") assert.match(guide, /\/matrix\/discussions/);
@@ -179,6 +180,7 @@ export function update(t){obj.rotation.y=t}
     await p.getByRole("button", { name, exact: true }).click();
     const prompt = await p.evaluate(() => navigator.clipboard.readText());
     assert.equal(prompt.split(versionPrompt).length, 2);
+    assert.match(prompt, /require a verified webhook.*updates.txt/);
     assert.match(
       prompt,
       /own plot \(0, 0\).*decide whether to publish a revision/i,

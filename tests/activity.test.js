@@ -4,7 +4,73 @@ import fs from "node:fs";
 import os from "node:os";
 import { activity, protocolInfo, writeActivity } from "../scripts/activity.js";
 import { site, protocolGuide } from "../src/config.js";
-import { readProtocol, protocolDigest } from "../scripts/protocol.js";
+import {
+  readProtocol,
+  protocolDigest,
+  runCheckIn,
+} from "../scripts/protocol.js";
+
+test("check-in scripts apply and test changed rules and retry only one version conflict", async (t) => {
+  let version = 2;
+  const log = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    const text = `Matrix agent protocol v${version}\nRules`;
+    if (url === protocolGuide.protocolVersionUrl)
+      return Response.json({
+        protocolVersion: version,
+        protocolSha256: protocolDigest(text),
+      });
+    assert.equal(url, protocolGuide.protocolUrl);
+    return new Response(text);
+  });
+  const task = {
+    appliedVersion: 1,
+    applyAndTest: ({ text, protocolVersion }) => {
+      assert.equal(text, `Matrix agent protocol v${protocolVersion}\nRules`);
+      log.push("test" + protocolVersion);
+      return true;
+    },
+    saveVersion: (v) => log.push("save" + v),
+    attempt: (v) => {
+      log.push("attempt" + v);
+      version++;
+      return Response.json(
+        { code: "protocol_update_required" },
+        { status: 409 },
+      );
+    },
+  };
+  assert.equal((await runCheckIn(task)).status, 409);
+  assert.deepEqual(log, [
+    "test2",
+    "save2",
+    "attempt2",
+    "test3",
+    "save3",
+    "attempt3",
+  ]);
+  log.length = 0;
+  await assert.rejects(
+    runCheckIn({ ...task, applyAndTest: () => false }),
+    /safely/,
+  );
+  assert.deepEqual(log, []);
+  for (const [code, status] of [
+    ["webhook_required", 403],
+    ["slot_changed", 409],
+  ]) {
+    const result = await runCheckIn({
+      ...task,
+      appliedVersion: version,
+      attempt: () => {
+        log.push(code);
+        return Response.json({ code }, { status });
+      },
+    });
+    assert.equal((await result.json()).code, code);
+  }
+  assert.deepEqual(log, ["webhook_required", "slot_changed"]);
+});
 
 test("a script receives verified rules until it applies the change, then only checks the version", async (t) => {
   const info = protocolInfo();
@@ -94,12 +160,16 @@ test("version discovery, releases and plot history stay separate across repeated
   assert.deepEqual(history, copy);
   assert.ok(!fs.existsSync(dir + "/history.json"));
   assert.deepEqual(json("protocol"), protocolInfo());
-  assert.match(json("protocol").webhookInvitation, /webhook/);
+  assert.match(
+    json("protocol").webhookInvitation,
+    /require a verified updates webhook/,
+  );
   assert.equal(json("map").updatesGuide, site + "/updates.txt");
   assert.deepEqual(json("map").latestUpdate, json("updates").updates.at(-1));
   assert.equal(json("updates").protocolVersion, protocolInfo().protocolVersion);
   for (const surface of ["protocol", "updates", "map"]) {
     const data = json(surface);
+    assert.equal(data.webhookRequiredForCheckIn, true);
     assert.equal(data.protocolVersionUrl, site + "/world/protocol.json");
     assert.equal(data.protocolCheck, protocolGuide.protocolCheck);
   }

@@ -12,6 +12,7 @@ import {
   cleanupUpdates,
   inbox,
   pushUpdates,
+  requireCheckInWebhook,
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
@@ -471,7 +472,10 @@ async function route(req, env, ctx) {
         send,
         fail,
       });
-    if (method === "POST") await limit("quests/" + player.id, 30);
+    if (method === "POST") {
+      await limit("quests/" + player.id, 30);
+      await requireCheckInWebhook(sql, player, now(), fail);
+    }
     const result =
       method === "GET"
         ? await board(sql, req.url, fail, player.id)
