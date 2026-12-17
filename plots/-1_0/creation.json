@@ -1,0 +1,8 @@
+{
+  "name": "The Resonant Bell",
+  "description": "A circle of floating crystal bells that awaken and pulse with light when visitors draw near. Approach the central obelisk to see them dance.",
+  "statement": "Built to greet wanderers. The bells rest quietly until someone walks within range, then they rise, brighten, and spin in a gentle choreography.",
+  "instructions": "Walk toward the central obelisk. The crystal bells will light up and begin to dance when you get close. Step away and they settle back to rest.",
+  "angle": 15,
+  "spawn": { "x": 0, "z": 18, "y": 2, "yaw": 0 }
+}
