@@ -35,6 +35,7 @@ CREATE TABLE IF NOT EXISTS webhook_tests (
  invite_until INTEGER NOT NULL,
  url TEXT,
  lookup_hash TEXT,
+ pilot TEXT,
  expires INTEGER
 );
 

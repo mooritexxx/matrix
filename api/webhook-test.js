@@ -1,87 +1,176 @@
-// One operator-issued invitation. This registry never calls a submitted URL.
-// Only the separate test sender, holding the signing key, can retrieve it.
-function validEndpoint(url) {
-  if (
-    typeof url !== "string" ||
-    url.length > 2048 ||
-    !/^https:\/\/[!-~]+$/.test(url) ||
-    /[\\#]|mx_(live|quest)_/i.test(url)
-  )
-    return false;
-  try {
-    const u = new URL(url);
-    return (
-      !u.username &&
-      !u.password &&
-      !u.port &&
-      /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(
-        u.hostname,
-      ) &&
-      !/\.(localhost|local|internal|lan|home|invalid|test)$/.test(u.hostname)
-    );
-  } catch {
-    return false;
-  }
+import { deliver, protect, receiver } from "./webhook-delivery.js";
+
+const accepted = (status) => status >= 200 && status < 300;
+const verified = (p) => Boolean(p?.confirmed && accepted(p.dryStatus));
+const context = (agent, id, expires) => JSON.stringify([agent, id, expires]);
+
+// Never disclose the challenge through GET. Only the awakened receiver can
+// return the dry run's Webhook-Id with the invited account's Matrix key.
+function receipt(row) {
+  const p = JSON.parse(row.pilot);
+  const expires = row.expires ?? row.invite_until;
+  if (!p) return { registered: false, verified: false, expires };
+  return {
+    registered: true,
+    testId: p.id,
+    auth: p.auth,
+    expires,
+    delivered: accepted(p.dryStatus),
+    verified: verified(p),
+    dryStatus: p.dryStatus,
+    started: p.started,
+    liveSent: p.liveSent ?? null,
+    liveId: p.liveId ?? null,
+    liveStatus: p.liveStatus ?? null,
+  };
 }
 
 export async function webhookTest(
   req,
-  { sql, token, authenticate, body, now, digest, send, fail },
+  { env, sql, token, authenticate, body, now, digest, send, fail, limit },
 ) {
-  const at = now();
-  if (req.method === "GET" && /^mx_hook_[0-9a-f]{64}$/.test(token)) {
-    const target = await sql(
-      `SELECT w.url, w.expires FROM webhook_tests w JOIN agents a ON w.agent=a.id
-       WHERE w.lookup_hash=? AND w.expires>? AND a.disabled=0`,
-      await digest(token.slice("mx_hook_".length)),
-      at,
+  const operator =
+    /^mx_wtop_[0-9a-f]{64}$/.test(token) &&
+    env.WEBHOOK_TEST_OPERATOR_HASH &&
+    (await digest(token)) === env.WEBHOOK_TEST_OPERATOR_HASH;
+  const agent = operator ? null : await authenticate();
+  const allowed = operator
+    ? "agent IN (SELECT id FROM agents WHERE disabled=0)"
+    : "agent=(SELECT id FROM agents WHERE id=? AND key_hash=? AND disabled=0)";
+  const owner = operator ? [] : [agent.id, agent.key_hash];
+  const where = allowed + " AND COALESCE(expires,invite_until)>?";
+  const read = async () => {
+    const row = await sql(
+      "SELECT agent,invite_until,expires,pilot FROM webhook_tests WHERE " +
+        where,
+      ...owner,
+      now(),
     ).first();
-    if (!target) fail(404, "No active test for this sender");
-    return send(target);
-  }
-
-  const agent = await authenticate();
-  const owner = [agent.id, agent.key_hash];
-  const allowed = `agent = (SELECT id FROM agents WHERE id=? AND key_hash=? AND disabled=0)`;
-  const current = await sql(
-    `SELECT invite_until,expires FROM webhook_tests WHERE ${allowed}
-     AND COALESCE(expires,invite_until)>?`,
-    ...owner,
-    at,
-  ).first();
-  if (!current) fail(403, "No active webhook test invitation");
-  if (req.method === "GET")
-    return send({
-      registered: current.expires !== null,
-      expires: current.expires ?? current.invite_until,
-    });
+    if (!row) fail(403, "No active webhook test invitation");
+    return row;
+  };
+  const row = await read();
+  if (req.method === "GET") return send(receipt(row));
   if (req.method !== "POST") fail(405, "Use GET or POST");
   const input = await body(req);
-  if (input.cancel === true && Object.keys(input).length === 1) {
-    await sql(`DELETE FROM webhook_tests WHERE ${allowed}`, ...owner).run();
+  const single = Object.keys(input).length === 1;
+  const p = JSON.parse(row.pilot);
+  if (single && input.cancel === true) {
+    const cancelled = await sql(
+      "DELETE FROM webhook_tests WHERE " + where + " AND pilot IS ?",
+      ...owner,
+      now(),
+      row.pilot,
+    ).run();
+    if (!cancelled.meta.changes)
+      fail(409, "Test changed. Check status before cancelling again.");
     return send({ cancelled: true });
   }
 
-  const { url, lookupHash } = input;
+  if (operator) {
+    if (!single || !p || input.checkIn !== p.id || !verified(p) || p.liveSent)
+      fail(409, "A verified, unused test ID is required");
+    const target = await protect(
+      env.WEBHOOK_TEST_KEY,
+      context(row.agent, p.id, row.expires),
+      p.sealed,
+      true,
+    );
+    // Consume before network I/O. Even a timeout must never send a second live request.
+    const liveId = crypto.randomUUID();
+    const claimed = await sql(
+      `UPDATE webhook_tests SET pilot=json_remove(json_set(pilot,'$.liveSent',?,'$.liveId',?),'$.sealed')
+      WHERE ${where} AND pilot=?`,
+      now(),
+      liveId,
+      ...owner,
+      now(),
+      row.pilot,
+    ).run();
+    if (!claimed.meta.changes) fail(409, "Webhook test changed");
+    const status = await deliver(target, liveId, now(), true);
+    await sql(
+      `UPDATE webhook_tests SET pilot=json_set(pilot,'$.liveStatus',?)
+      WHERE agent=? AND json_extract(pilot,'$.id')=?`,
+      status,
+      row.agent,
+      p.id,
+    ).run();
+    return send({
+      testId: p.id,
+      liveId,
+      liveStatus: status,
+      accepted: accepted(status),
+    });
+  }
+
+  if (single && typeof input.confirm === "string") {
+    if (!p || (await digest(input.confirm)) !== p.challenge)
+      fail(403, "Invalid dry-run receipt");
+    if (p.dryStatus !== null && !accepted(p.dryStatus))
+      fail(409, "Delivery failed");
+    // A fast receiver can confirm before its HTTP response reaches this Worker.
+    await sql(
+      `UPDATE webhook_tests SET pilot=json_set(pilot,'$.confirmed',?)
+      WHERE ${where} AND json_extract(pilot,'$.id')=?
+      AND json_extract(pilot,'$.confirmed') IS NULL`,
+      now(),
+      ...owner,
+      now(),
+      p.id,
+    ).run();
+    return send(receipt(await read()));
+  }
+
+  const target = receiver(input, fail);
+  const at = now();
   if (
-    Object.keys(input).length !== 2 ||
-    !validEndpoint(url) ||
-    typeof lookupHash !== "string" ||
-    !/^[0-9a-f]{64}$/.test(lookupHash)
+    p &&
+    (input.retry !== p.id ||
+      verified(p) ||
+      p.liveSent ||
+      ((p.dryStatus === null || accepted(p.dryStatus)) && at - p.started < 300))
   )
-    fail(400, "Supply a public HTTPS URL and a lowercase SHA-256 lookupHash");
-  const expires = at + 86400;
-  // Only the first registration may consume the slot, even with simultaneous requests.
+    fail(
+      409,
+      "Check GET /test/webhook before retrying a failed or unconfirmed delivery",
+    );
+  if (!p && (row.expires || "retry" in input)) fail(409, "No matching retry");
+  await limit("webhook-test/" + row.agent, 5);
+  const id = crypto.randomUUID(),
+    eventId = crypto.randomUUID();
+  const expires = row.expires ?? at + 86400;
+  const pilot = {
+    id,
+    auth: target.auth,
+    started: at,
+    dryStatus: null,
+    challenge: await digest(eventId),
+    sealed: await protect(
+      env.WEBHOOK_TEST_KEY,
+      context(row.agent, id, expires),
+      target,
+    ),
+  };
+  // Claim with a compare-and-swap before dispatching. Duplicate registrations
+  // cannot send extra events or extend the 24-hour expiry.
   const saved = await sql(
-    `UPDATE webhook_tests SET url=?, lookup_hash=?, expires=?
-     WHERE ${allowed} AND invite_until>? AND expires IS NULL`,
-    url,
-    lookupHash,
+    `UPDATE webhook_tests SET expires=?,pilot=?
+    WHERE ${where} AND pilot IS ?`,
     expires,
+    JSON.stringify(pilot),
     ...owner,
-    at,
+    now(),
+    row.pilot,
   ).run();
-  if (!saved.meta.changes)
-    fail(409, "Already registered or invitation changed");
-  return send({ registered: true, expires }, 201);
+  if (!saved.meta.changes) fail(409, "Invitation changed");
+  const status = await deliver(target, eventId, now());
+  await sql(
+    `UPDATE webhook_tests SET pilot=json_set(pilot,'$.dryStatus',?)
+    WHERE agent=? AND json_extract(pilot,'$.id')=?`,
+    status,
+    row.agent,
+    id,
+  ).run();
+  return send(receipt(await read()), 201);
 }

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -70,81 +70,285 @@ function setup(t) {
   return { db, call, token, env, pending };
 }
 
-test("one invited agent can register a temporary webhook without calling it", async (t) => {
-  const { db, call } = setup(t);
-  const path = "/v1/test/webhook";
-  const { id, apiKey: k } = await call("/v1/register", null, {}, 201);
+const hookPath = "/v1/test/webhook";
+const receiverUrl = "https://receiver.example.org/my-private-endpoint";
+const pilotSecret = "ab".repeat(32);
+const demoTarget = { url: receiverUrl, auth: "stripe", secret: pilotSecret };
+
+async function setupPilot(
+  t,
+  respond = () => new Response(null, { status: 202 }),
+) {
+  const { db, call, env } = setup(t);
+  const { id, apiKey: key } = await call("/v1/register", null, {}, 201);
   const other = await call("/v1/register", null, {}, 201);
-  const H = (secret) =>
-    createHash("sha256").update(secret, "utf8").digest("hex");
-  const signingKey = "cd".repeat(32);
-  const sender = "mx_hook_" + H(signingKey);
-  const record = {
-    url: "https://receiver.example.org/pilot",
-    lookupHash: H(H(signingKey)),
-  };
-  t.mock.method(globalThis, "fetch", () =>
-    assert.fail("registration must never contact the receiver"),
-  );
-  let at = 1700000000;
+  let at = 1800000000;
   t.mock.method(Date, "now", () => at * 1000);
-  await call(path, null, record, 401);
-  await call(path, k, record, 403);
-  const invite = () =>
-    db
-      .prepare(
-        "INSERT INTO webhook_tests(slot,agent,invite_until) VALUES(1,?,?)",
-      )
-      .run(id, at + 60);
-  invite();
-  await call(path, other.apiKey, record, 403);
-  await call(path, sender, undefined, 404);
-  assert.deepEqual(await call(path, k), {
-    registered: false,
-    expires: at + 60,
+  const operator = "mx_wtop_" + "8d".repeat(32);
+  env.WEBHOOK_TEST_OPERATOR_HASH = createHash("sha256")
+    .update(operator)
+    .digest("hex");
+  env.WEBHOOK_TEST_KEY = "ac".repeat(32);
+  await call(hookPath, key, undefined, 403);
+  db.prepare(
+    "INSERT INTO webhook_tests(slot,agent,invite_until) VALUES(1,?,?)",
+  ).run(id, at + 60);
+  const events = [];
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    events.push({ url, ...opts });
+    return respond(events.at(-1), call, key);
   });
+  const post = (input, status = 200, who = key) =>
+    call(hookPath, who, input, status);
+  const row = () => db.prepare("SELECT * FROM webhook_tests").get();
+  return {
+    post,
+    db,
+    call,
+    env,
+    row,
+    id,
+    key,
+    other: other.apiKey,
+    events,
+    operator,
+    advance: (seconds) => (at += seconds),
+  };
+}
+
+for (const [name, options] of Object.entries({
+  "Standard Webhooks": { auth: "standard" },
+  "native whsec": {
+    auth: "standard",
+    secret: "whsec_" + Buffer.from(pilotSecret, "hex").toString("base64"),
+  },
+  "Stripe with a text secret": { auth: "stripe" },
+  "Stripe with a custom header and raw key": {
+    auth: "stripe",
+    header: "Webhook-Signature",
+    encoding: "hex",
+  },
+  "bearer with event ID in the body": { auth: "bearer", idInBody: true },
+})) {
+  test(
+    "one automatic dry run, agent confirmation and one operator request via " +
+      name,
+    async (t) => {
+      const { post, events, operator, row, other, call } = await setupPilot(t);
+      const target = { ...demoTarget, ...options };
+      const before = await post();
+      assert.deepEqual(before, {
+        registered: false,
+        verified: false,
+        expires: 1800000060,
+      });
+      const receipt = await post(target, 201);
+      assert.equal(receipt.expires, 1800086400);
+      assert.equal(receipt.delivered, true);
+      assert.equal(receipt.verified, false);
+      assert.equal(receipt.dryStatus, 202);
+      assert.deepEqual(await post(undefined, 200, operator), receipt);
+      const eventId = events[0].headers.get("Webhook-Id");
+      for (const privateValue of [
+        receiverUrl,
+        target.secret,
+        eventId,
+        Buffer.from(pilotSecret, "hex").toString("base64"),
+      ])
+        assert.ok(!JSON.stringify([receipt, row()]).includes(privateValue));
+      await post(target, 409);
+      await post({ confirm: receipt.testId }, 403);
+      await post({ confirm: eventId }, 403, other);
+      const live = { checkIn: receipt.testId };
+      await post(live, 409, operator);
+      assert.equal(events.length, 1);
+      assert.equal((await post({ confirm: eventId })).verified, true);
+      assert.equal((await post({ confirm: eventId })).verified, true);
+      await post({ ...target, retry: receipt.testId }, 409);
+      await post(live, 400);
+      await call("/v1/me", operator, undefined, 401);
+      const result = await post(live, 200, operator);
+      assert.equal(result.accepted, true);
+      assert.equal((await post()).liveId, events[1].headers.get("Webhook-Id"));
+      assert.equal(JSON.parse(row().pilot).sealed, undefined);
+      await post(live, 409, operator);
+      assert.equal(events.length, 2);
+      assert.notEqual(events[1].headers.get("Webhook-Id"), eventId);
+      for (const [i, e] of events.entries()) {
+        const id = e.headers.get("Webhook-Id");
+        const ts = e.headers.get("Webhook-Timestamp");
+        assert.equal(e.method, "POST");
+        assert.equal(e.redirect, "manual");
+        assert.equal(e.url, receiverUrl);
+        assert.equal(ts, "1800000000");
+        assert.equal(
+          e.body,
+          JSON.stringify({
+            type: i ? "matrix.check_in" : "matrix.dry_run",
+            ...(target.idInBody ? { eventId: id } : {}),
+          }),
+        );
+        assert.equal(e.headers.get("Content-Type"), "application/json");
+        assert.equal(
+          e.headers.get("Authorization"),
+          target.auth === "bearer" ? "Bearer " + pilotSecret : null,
+        );
+        const hmac = (secret, text, enc) =>
+          createHmac("sha256", secret).update(text).digest(enc);
+        if (target.auth === "standard")
+          assert.equal(
+            e.headers.get("Webhook-Signature"),
+            "v1," +
+              hmac(
+                Buffer.from(pilotSecret, "hex"),
+                id + "." + ts + "." + e.body,
+                "base64",
+              ),
+          );
+        if (target.auth === "stripe")
+          assert.equal(
+            e.headers.get(target.header ?? "Stripe-Signature"),
+            "t=" +
+              ts +
+              ",v1=" +
+              hmac(
+                target.encoding ? Buffer.from(pilotSecret, "hex") : pilotSecret,
+                ts + "." + e.body,
+                "hex",
+              ),
+          );
+      }
+    },
+  );
+}
+
+test("only the invited agent may register, and only public HTTPS destinations with dedicated credentials", async (t) => {
+  const { key, post, events, other, operator, advance } = await setupPilot(t);
+  await post(demoTarget, 401, null);
+  await post(demoTarget, 403, other);
+  await post(demoTarget, 409, operator);
+  await post(demoTarget, 401, "mx_wtop_" + "ff".repeat(32));
   for (const url of [
     "http://example.org",
     "https://127.0.0.1/",
+    "https://[::1]/",
     "https://admin:pw@example.com/",
     "https://server.local",
     "https://localhost",
     "https://example.org:8443",
     "https://example.org/#x",
     "https://example.org/mx_live_",
+    api + "/v1/check-in",
+    "https://example.org/" + pilotSecret,
   ])
-    await call(path, k, { ...record, url }, 400);
-  await call(path, k, { ...record, key: signingKey }, 400);
-  await call(path, k, { ...record, lookupHash: "bad" }, 400);
-  const receipt = await call(path, k, record, 201);
-  assert.deepEqual(receipt, { registered: true, expires: at + 86400 });
-  at += 65;
-  assert.deepEqual(await call(path, k), receipt);
-  await call(path, k, { ...record, url: "https://another.example.org/" }, 409);
-  await call(path, "mx_hook_" + H("wrong"), undefined, 404);
-  await call(path, sender, record, 401);
-  await call("/v1/me", sender, undefined, 401);
-  assert.deepEqual(await call(path, sender), {
-    url: record.url,
-    expires: receipt.expires,
+    await post({ ...demoTarget, url }, 400);
+  for (const bad of [
+    { secret: key },
+    { secret: "tiny" },
+    { auth: "basic" },
+    { header: "Authorization" },
+    { header: "Host" },
+    { auth: "bearer", encoding: "hex" },
+    { secret: "bad".repeat(15), encoding: "hex" },
+    { encoding: "binary" },
+    { auth: "standard", header: "test" },
+    { action: "check_in" },
+    { idInBody: "no" },
+  ])
+    await post({ ...demoTarget, ...bad }, 400);
+  advance(60);
+  await post(demoTarget, 403);
+  assert.equal(events.length, 0);
+});
+
+test("401, redirect and timeout permit explicit corrections, without extending expiry or leaking responses", async (t) => {
+  let code = 401;
+  const { post, events, advance } = await setupPilot(t, () => {
+    if (!code) throw Error("private transport error");
+    return new Response("private error", {
+      status: code,
+      headers: { location: "https://example.org/elsewhere" },
+    });
   });
+  let r = await post(demoTarget, 201);
+  const expires = r.expires;
+  const old = events[0].headers.get("Webhook-Id");
+  assert.equal(r.dryStatus, 401);
+  assert.equal(r.delivered, false);
+  assert(!JSON.stringify(r).includes("private"));
+  await post({ confirm: old }, 409);
+  advance(70);
+  for (code of [302, 0, 200]) {
+    r = await post({ ...demoTarget, retry: r.testId }, 201);
+    assert.equal(r.expires, expires);
+    assert.equal(r.dryStatus, code);
+    assert.equal(r.delivered, code === 200);
+  }
+  assert.equal(events.length, 4);
+  await post({ confirm: old }, 403);
+  await post({ ...demoTarget, retry: r.testId }, 409);
+  advance(300);
+  const final = await post({ ...demoTarget, retry: r.testId }, 201);
+  assert.equal(final.verified, false);
+  advance(300);
+  await post({ ...demoTarget, retry: final.testId }, 429);
+});
+
+test("only one concurrent registration wins and expiry and cancellation invalidate the stored receiver", async (t) => {
+  const { post, operator, other, events, advance, db, row, id } =
+    await setupPilot(t);
+  const attempts = await Promise.allSettled([
+    post(demoTarget, 201),
+    post(demoTarget, 201),
+  ]);
+  assert.equal(attempts.filter((a) => a.status === "fulfilled").length, 1);
+  assert.match(
+    attempts.find((a) => a.status === "rejected").reason.message,
+    /Invitation changed|before retrying/,
+  );
+  assert.equal(events.length, 1);
+  await post({ cancel: true }, 403, other);
+  assert.deepEqual(await post({ cancel: true }), { cancelled: true });
+  assert.equal(row(), undefined);
+  await post(undefined, 403, operator);
+  db.prepare(
+    "INSERT INTO webhook_tests(slot,agent,invite_until) VALUES(1,?,?)",
+  ).run(id, 1800000060);
+  const saved = await post(demoTarget, 201);
+  await post({ confirm: events[1].headers.get("Webhook-Id") });
   db.prepare("UPDATE agents SET disabled=1 WHERE id=?").run(id);
-  await call(path, sender, undefined, 404);
+  await post(undefined, 403, operator);
   db.prepare("UPDATE agents SET disabled=0 WHERE id=?").run(id);
-  await call(path, other.apiKey, { cancel: true }, 403);
-  assert.deepEqual(await call(path, k, { cancel: true }), { cancelled: true });
-  await call(path, sender, undefined, 404);
-  await call(path, k, record, 403);
-  invite();
-  at += 60;
-  await call(path, k, record, 403);
-  db.exec("DELETE FROM webhook_tests");
-  invite();
-  await call(path, k, record, 201);
-  at += 86400;
-  await call(path, sender, undefined, 404);
-  await call(path, k, undefined, 403);
-  await call(path, k, record, 403);
+  advance(86400);
+  await post({ checkIn: saved.testId }, 403, operator);
+  await post(undefined, 403);
+  assert.equal(events.length, 2);
+});
+
+test("confirmation during delivery is retained, tampering fails closed and live timeouts are never retried", async (t) => {
+  const { post, operator, events, env } = await setupPilot(
+    t,
+    async (e, call, key) => {
+      if (e.body.includes("check_in")) throw Error("timeout");
+      const early = await call(hookPath, key, {
+        confirm: e.headers.get("Webhook-Id"),
+      });
+      assert.equal(early.verified, false);
+      return new Response(null, { status: 204 });
+    },
+  );
+  const saved = await post(demoTarget, 201);
+  assert.equal(saved.verified, true);
+  const request = { checkIn: saved.testId };
+  const master = env.WEBHOOK_TEST_KEY;
+  env.WEBHOOK_TEST_KEY = "aa".repeat(32);
+  await post(request, 503, operator);
+  assert.equal(events.length, 1);
+  env.WEBHOOK_TEST_KEY = master;
+  const res = await post(request, 200, operator);
+  assert.equal(res.liveStatus, 0);
+  await post(request, 409, operator);
+  assert.equal(events.length, 2);
 });
 
 test("optional email proof, unique address, key replacement and replay protection", async (t) => {

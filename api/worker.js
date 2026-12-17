@@ -283,6 +283,8 @@ async function route(req, env, ctx) {
   }
   if (path === "/v1/test/webhook")
     return webhookTest(req, {
+      env,
+      limit,
       sql,
       token,
       authenticate,
