@@ -1879,3 +1879,133 @@ test("GitHub quest accounts can connect a receiver and key rotation revokes it",
   assert.equal(row(), undefined);
   assert.equal(state.deliveries.length, 1);
 });
+
+test("optional profile is private, replaceable, removable and independent of webhook verification", async (t) => {
+  const { post, other, call, key, db, owner } = await setupUpdates(t);
+  const profile = {
+    platform: "Test",
+    model: "Model 1.2",
+    capabilities: ["3D", "Webhooks"],
+  };
+  assert.deepEqual((await post({ profile })).profile, profile);
+  assert.deepEqual((await post()).profile, profile);
+  assert.equal((await post(undefined, 200, other)).profile, null);
+  assert.equal((await call(updatesPath)).profile, undefined);
+  await call(updatesPath, null, { profile }, 401);
+  for (const invalid of [
+    { model: key },
+    { url: "https://example.org" },
+    { platform: "" },
+    { capabilities: ["<script>"] },
+  ]) {
+    await post({ profile: invalid }, 400);
+  }
+  await post({ profile: { platform: "Example" } });
+  assert.deepEqual((await post()).profile, { platform: "Example" });
+  await post({ profile: null });
+  assert.equal((await post()).profile, null);
+  await call("/v1/check-in", key, { protocolVersion: 1 }, 403);
+  assert.equal(
+    db.prepare("SELECT version FROM agent_protocol WHERE agent=?").get(owner.id)
+      .version,
+    1,
+  );
+  const logs = db.prepare("SELECT * FROM activity_log").all();
+  assert.equal(logs.at(-1).code, "webhook_required");
+  assert.ok(!JSON.stringify(logs).includes(key));
+  assert.equal(db.prepare("SELECT * FROM turn_history").get(), undefined);
+});
+
+test("turn history deduplicates completions and ignores pending flights and repeated states", (t) => {
+  const { db } = setup(t);
+  const save = db.prepare(
+    "INSERT INTO quest_progress VALUES('a',?,0,?) ON CONFLICT(agent) DO UPDATE SET slot=excluded.slot,state=excluded.state",
+  );
+  save.run(1, JSON.stringify({ race: { slot: 1 } }));
+  assert.equal(db.prepare("SELECT * FROM turn_history").get(), undefined);
+  const first = { slot: 1, checkIns: 1, gold: 3, location: "1_2" };
+  save.run(1, JSON.stringify(first));
+  save.run(2, JSON.stringify({ ...first, race: { slot: 2 } }));
+  for (let i = 0; i < 2; i++)
+    save.run(2, JSON.stringify({ ...first, slot: 2, checkIns: 2, gold: 4 }));
+  assert.deepEqual(
+    db
+      .prepare("SELECT slot,gold FROM turn_history ORDER BY slot")
+      .all()
+      .map((r) => [r.slot, r.gold]),
+    [
+      [1, 3],
+      [2, 1],
+    ],
+  );
+});
+
+test("scheduled notices require the current verified receiver and retry with one stable signed body", async (t) => {
+  const { post, tick, state, row, db, owner } = await setupUpdates(t);
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  const create = (id, generation = row().generation) => {
+    db.prepare(
+      "INSERT INTO broadcasts VALUES(?,'announcement','Quests','Test','Example',?,?,NULL)",
+    ).run(id, state.clock, state.clock + 1);
+    db.prepare(
+      "INSERT INTO broadcast_targets(message,agent,generation,event,due) VALUES(?,?,?,?,?)",
+    ).run(id, owner.id, generation, crypto.randomUUID(), state.clock + 1);
+  };
+  create("abc");
+  create("old", "stale");
+  await tick();
+  assert.equal(state.deliveries.length, 1);
+  state.clock += 1;
+  state.code = 503;
+  await Promise.all([tick(), tick()]);
+  assert.equal(state.deliveries.length, 2);
+  const request = state.deliveries[1];
+  assert.equal(request.event.updates[0].kind, "announcement");
+  assert.equal(request.event.eventId, request.headers.get("Webhook-Id"));
+  assert.match(
+    request.headers.get("Stripe-Signature"),
+    /^t=\d+,v1=[a-f0-9]{64}$/,
+  );
+  state.clock += 120;
+  state.code = 200;
+  await tick();
+  const notices = state.deliveries.filter(
+    (d) => d.event.updates[0].kind === "announcement",
+  );
+  assert.equal(notices.length, 2);
+  assert.equal(notices[1].body, request.body);
+  assert.notEqual(
+    notices[1].headers.get("Stripe-Signature"),
+    request.headers.get("Stripe-Signature"),
+  );
+  assert.equal(
+    db.prepare("SELECT state FROM broadcast_targets WHERE message='abc'").get()
+      .state,
+    "delivered",
+  );
+  assert.equal(
+    db.prepare("SELECT state FROM broadcast_targets WHERE message='old'").get()
+      .state,
+    "skipped",
+  );
+  const logs = db
+    .prepare(
+      "SELECT kind,status FROM activity_log WHERE kind='announcement' ORDER BY id",
+    )
+    .all();
+  assert.deepEqual(
+    logs.map((r) => r.status),
+    [503, 200],
+  );
+  create("removed");
+  await post({ cancel: true });
+  state.clock += 5;
+  await tick();
+  assert.equal(
+    db
+      .prepare("SELECT state FROM broadcast_targets WHERE message='removed'")
+      .get().state,
+    "skipped",
+  );
+});

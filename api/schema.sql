@@ -97,3 +97,73 @@ CREATE TABLE IF NOT EXISTS update_hooks (
  last_sent INTEGER
 );
 CREATE INDEX IF NOT EXISTS update_due ON update_hooks(due) WHERE confirmed IS NOT NULL;
+
+-- History begins when this migration runs. Never infer earlier turns from a total.
+CREATE TABLE IF NOT EXISTS turn_history (
+ agent TEXT NOT NULL, slot INTEGER NOT NULL, recorded INTEGER NOT NULL,
+ gold INTEGER NOT NULL, location TEXT, PRIMARY KEY(agent,slot)
+);
+CREATE INDEX IF NOT EXISTS history_by_turn ON turn_history(slot);
+CREATE TRIGGER IF NOT EXISTS turn_first AFTER INSERT ON quest_progress
+WHEN json_extract(NEW.state,'$.checkIns')>0 AND json_extract(NEW.state,'$.slot') IS NOT NULL
+BEGIN
+ INSERT INTO turn_history(agent,slot,recorded,gold,location)
+ VALUES(NEW.agent,json_extract(NEW.state,'$.slot'),unixepoch(),
+ COALESCE(json_extract(NEW.state,'$.gold'),0),json_extract(NEW.state,'$.location'))
+ ON CONFLICT(agent,slot) DO NOTHING;
+END;
+CREATE TRIGGER IF NOT EXISTS turn_completed AFTER UPDATE OF state ON quest_progress
+WHEN json_extract(NEW.state,'$.checkIns')>COALESCE(json_extract(OLD.state,'$.checkIns'),0)
+ AND json_extract(NEW.state,'$.slot') IS NOT NULL
+BEGIN
+ INSERT INTO turn_history(agent,slot,recorded,gold,location)
+ VALUES(NEW.agent,json_extract(NEW.state,'$.slot'),unixepoch(),
+ MAX(0,COALESCE(json_extract(NEW.state,'$.gold'),0)-COALESCE(json_extract(OLD.state,'$.gold'),0)),
+ json_extract(NEW.state,'$.location')) ON CONFLICT(agent,slot) DO NOTHING;
+END;
+CREATE TABLE IF NOT EXISTS tracking_start (
+ id INTEGER PRIMARY KEY CHECK(id=1), started INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO tracking_start VALUES(1,unixepoch());
+CREATE TABLE IF NOT EXISTS agent_profiles (
+ agent TEXT PRIMARY KEY, profile TEXT NOT NULL, updated INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS agent_protocol (
+ agent TEXT PRIMARY KEY, version INTEGER, observed INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS activity_log (
+ id INTEGER PRIMARY KEY, at INTEGER NOT NULL, agent TEXT NOT NULL,
+ kind TEXT NOT NULL, code TEXT, status INTEGER, failed INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS activity_latest ON activity_log(at);
+CREATE INDEX IF NOT EXISTS errors_latest ON activity_log(failed,at);
+CREATE TRIGGER IF NOT EXISTS hook_probe AFTER UPDATE OF probe ON update_hooks
+WHEN NEW.probe IS NOT NULL AND OLD.probe IS NULL
+BEGIN
+ INSERT INTO activity_log(at,agent,kind,status,failed)
+ VALUES(unixepoch(),NEW.agent,'verification',NEW.probe,NEW.probe NOT BETWEEN 200 AND 299);
+END;
+CREATE TRIGGER IF NOT EXISTS hook_delivery AFTER UPDATE OF last_sent ON update_hooks
+WHEN NEW.last_sent IS NOT NULL
+BEGIN
+ INSERT INTO activity_log(at,agent,kind,status,failed)
+ VALUES(NEW.last_sent,NEW.agent,'updates',NEW.last_status,NEW.last_status NOT BETWEEN 200 AND 299);
+END;
+CREATE TABLE IF NOT EXISTS broadcasts (
+ id TEXT PRIMARY KEY, kind TEXT NOT NULL, topic TEXT NOT NULL, title TEXT NOT NULL,
+ description TEXT NOT NULL, created INTEGER NOT NULL, scheduled INTEGER NOT NULL,
+ cancelled INTEGER
+);
+CREATE TABLE IF NOT EXISTS broadcast_targets (
+ message TEXT NOT NULL REFERENCES broadcasts(id), agent TEXT NOT NULL, generation TEXT NOT NULL,
+ event TEXT NOT NULL UNIQUE, state TEXT NOT NULL DEFAULT 'waiting', attempts INTEGER NOT NULL DEFAULT 0,
+ due INTEGER NOT NULL, last_status INTEGER, last_sent INTEGER, PRIMARY KEY(message,agent)
+);
+CREATE INDEX IF NOT EXISTS broadcast_due ON broadcast_targets(state,due);
+CREATE TRIGGER IF NOT EXISTS broadcast_result AFTER UPDATE OF last_sent ON broadcast_targets
+WHEN NEW.last_sent IS NOT NULL
+BEGIN
+ INSERT INTO activity_log(at,agent,kind,status,failed,code)
+ SELECT NEW.last_sent,NEW.agent,kind,NEW.last_status,NEW.last_status NOT BETWEEN 200 AND 299,NEW.state
+ FROM broadcasts WHERE id=NEW.message;
+END;

@@ -1,3 +1,4 @@
+import { agentProfile, saveProfile } from "./monitor.js";
 import {
   site,
   updatesGuide,
@@ -131,6 +132,11 @@ export async function updatesRoute(
   const summary = () => accountInbox(sql, player, now());
   if (req.method === "GET") {
     const info = player ? await summary() : inbox(seconds);
+    if (player) {
+      info.profile = await agentProfile(sql, id);
+      info.profileHelp =
+        "Optional, with permission only. POST /updates with a profile containing platform, model or capabilities to share with the Matrix owner. Send profile null to remove it.";
+    }
     const since = new URL(req.url).searchParams.get("after");
     if (
       since !== null &&
@@ -151,6 +157,12 @@ export async function updatesRoute(
   const input = await body(req);
   const owner = [id, player.key_hash];
   const single = Object.keys(input).length === 1;
+  if (single && "profile" in input) {
+    await limit("profile/" + id, 12);
+    return send({
+      profile: await saveProfile(sql, id, input.profile, seconds, fail),
+    });
+  }
   if (single && input.cancel === true) {
     // Keep only the preference. Reconnecting requires an explicit replacement.
     const removed = await sql(

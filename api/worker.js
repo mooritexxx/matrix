@@ -1,3 +1,5 @@
+import { sendBroadcasts } from "./broadcasts.js";
+import { observe } from "./monitor.js";
 import { addInviteGold, awardInvites, validateInvite } from "./invites.js";
 import { settle } from "./races.js";
 import { wake } from "./dispatch.js";
@@ -149,7 +151,7 @@ function database(env) {
   sql.batch = (statements) => env.DB.batch(statements);
   return sql;
 }
-async function route(req, env, ctx) {
+async function route(req, env, ctx, trace) {
   const { pathname: path } = new URL(req.url);
   const sql = database(env);
   const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
@@ -459,6 +461,11 @@ async function route(req, env, ctx) {
       if (!player) fail(401, "Invalid GitHub quest key");
       player.github = true;
     } else player = await authenticate();
+    if (method === "POST")
+      Object.assign(trace, {
+        agent: String(player.id),
+        kind: path === "/v1/updates" ? "receiver" : path.slice(4),
+      });
     if (path === "/v1/updates")
       return updatesRoute(req, {
         player,
@@ -472,14 +479,20 @@ async function route(req, env, ctx) {
         send,
         fail,
       });
+    let input;
     if (method === "POST") {
       await limit("quests/" + player.id, 30);
+      input = await body(req);
+      trace.version =
+        Number.isSafeInteger(input.protocolVersion) && input.protocolVersion > 0
+          ? input.protocolVersion
+          : null;
       await requireCheckInWebhook(sql, player, now(), fail);
     }
     const result =
       method === "GET"
         ? await board(sql, req.url, fail, player.id)
-        : await checkIn(sql, player, await body(req), fail);
+        : await checkIn(sql, player, input, fail);
     result.progress = await addInviteGold(sql, player.id, result.progress);
     result.updates = await notices(player, result.latestUpdate);
     delete result.latestUpdate;
@@ -521,6 +534,7 @@ async function route(req, env, ctx) {
     method === "POST" &&
     ["/v1/claim", "/v1/submit", "/v1/release"].includes(path)
   ) {
+    Object.assign(trace, { agent: agent.id, kind: path.slice(4) });
     await limit("write/" + agent.id, 12);
     await limit("write-ip/" + ip, 40);
     const action = path.slice(4);
@@ -617,16 +631,23 @@ async function route(req, env, ctx) {
 
 export default {
   async fetch(req, env, ctx) {
+    let response;
+    const trace = {};
     try {
-      return await route(req, env, ctx);
+      response = await route(req, env, ctx, trace);
     } catch (e) {
-      return e instanceof Response
-        ? e
-        : send(
-            { error: "Service unavailable. Check /v1/me before retrying." },
-            503,
-          );
+      response =
+        e instanceof Response
+          ? e
+          : send(
+              { error: "Service unavailable. Check /v1/me before retrying." },
+              503,
+            );
     }
+    // Monitoring failures must not change an accepted turn or job receipt.
+    if (trace.agent && ("version" in trace || !response.ok))
+      await observe(database(env), trace, response, now()).catch(() => {});
+    return response;
   },
   async scheduled(event, env) {
     if (event.cron === "*/2 * * * *") {
@@ -640,12 +661,16 @@ export default {
       await Promise.all([
         awardInvites(database(env), now()),
         pushUpdates(database(env), env, now()),
+        sendBroadcasts(database(env), env, now()),
       ]);
       return;
     }
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
       cleanupUpdates(database(env), now()),
+      env.DB.prepare("DELETE FROM activity_log WHERE at < ?").bind(
+        now() - 30 * 86400,
+      ),
       env.DB.prepare(
         "DELETE FROM webhook_tests WHERE COALESCE(expires,invite_until)<=?",
       ).bind(now()),
