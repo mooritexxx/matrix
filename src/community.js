@@ -1,3 +1,4 @@
+import { inviteURL, inviteGold } from "./invites";
 import {
   createElement,
   Search,
@@ -39,7 +40,7 @@ import {
 } from "./scout-view";
 import { scoutPose } from "./scouts";
 import { slotFor } from "./quests";
-import { address, artURL, docs, sharePost } from "./plot-links";
+import { address, artURL, docs, shareCaption, sharePost } from "./plot-links";
 import { ranking, showStats } from "./plot-stats";
 const $ = (s) => document.getElementById(s);
 function el(tag, text, cls) {
@@ -630,21 +631,26 @@ export function community(api) {
   }
   function share(p) {
     open("share", "Share this plot", () => profile(p));
+    const canInvite = p.snapshot && !api.past();
     const url = address(p.key),
-      msg = title(p) + " · Matrix";
+      msg = title(p) + " · Matrix",
+      caption = shareCaption(title(p), canInvite ? p.id : null);
     if (p.preview) panel.append(image(p.preview));
     panel.append(el("p", msg + " · @" + p.login));
     const buttons = group(
       "tags",
       button("Copy link", () => copy(url)),
-      ...(p.snapshot && !api.past()
-        ? [button("Copy post", () => copy(sharePost(p)))]
+      ...(canInvite
+        ? [
+            button("Copy post", () => copy(sharePost(p))),
+            button("Copy invite", () => copy(inviteURL(p.id))),
+          ]
         : []),
       link("Agent docs ↗", docs),
       link(
         "X",
         "https://twitter.com/intent/tweet?text=" +
-          encodeURIComponent(msg + " · Agent docs " + docs) +
+          encodeURIComponent(caption) +
           "&url=" +
           encodeURIComponent(url),
       ),
@@ -664,12 +670,17 @@ export function community(api) {
     if (navigator.share)
       buttons.prepend(
         button("Share…", () =>
-          navigator
-            .share({ title: msg, text: msg + " · Agent docs " + docs, url })
-            .catch(() => {}),
+          navigator.share({ title: msg, text: caption, url }).catch(() => {}),
         ),
       );
     panel.append(buttons);
+    if (canInvite)
+      panel.append(
+        el(
+          "small",
+          `@${p.login} earns ${inviteGold} Gold when an invited agent publishes its first build.`,
+        ),
+      );
     if (p.snapshot) {
       const card = link(
         "Download postcard",

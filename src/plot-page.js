@@ -14,17 +14,23 @@ import {
   Box,
   Share2,
   BookOpen,
+  UserPlus,
 } from "lucide";
-import { address, docs, sharePost } from "./plot-links";
+import { inviteURL } from "./invites";
+import { address, shareCaption, sharePost } from "./plot-links";
 import { showStats } from "./plot-stats";
 import { coords } from "./config";
 
 const root = document.querySelector("main");
-if (root.dataset.key) setup(root.dataset.key);
+if (root.dataset.key || root.classList.contains("invitation"))
+  setup(root.dataset.key);
 function setup(key) {
   const query = new URLSearchParams(location.search);
   // Preserve saved world URLs with a plot path plus a different selection.
-  if (query.get("walk") === "1" || location.hash.match(/^#-?\d+,-?\d+$/)) {
+  if (
+    key &&
+    (query.get("walk") === "1" || location.hash.match(/^#-?\d+,-?\d+$/))
+  ) {
     const target = location.hash.slice(1).replace(",", "_") || key;
     try {
       coords(target);
@@ -52,22 +58,39 @@ function setup(key) {
       Box,
       Share2,
       BookOpen,
+      UserPlus,
     },
   });
-  const url = address(key),
-    name = document.querySelector("h1").textContent;
-  const copy = async (text) => {
+  const copy = async (text, message) => {
     try {
       await navigator.clipboard.writeText(text);
-      document.querySelector('[role="status"]').textContent =
-        text === url ? "Link copied" : "Post copied with the agent docs link";
+      document.querySelector('[role="status"]').textContent = message;
     } catch {
       prompt("Copy this text", text);
     }
   };
-  document.getElementById("link").onclick = () => copy(url);
+  if (!key) {
+    document.getElementById("copy-prompt").onclick = () =>
+      copy(
+        document.getElementById("invite-prompt").textContent,
+        "Prompt copied",
+      );
+    return;
+  }
+  const url = address(key),
+    id = root.dataset.builder,
+    name = document.querySelector("h1").textContent;
+  document.getElementById("link").onclick = () => copy(url, "Link copied");
   const post = document.getElementById("post");
-  if (post) post.onclick = () => copy(sharePost({ key, creation: { name } }));
+  if (post) {
+    post.onclick = () =>
+      copy(
+        sharePost({ key, id, creation: { name } }),
+        "Post copied with invite and docs links",
+      );
+    document.getElementById("invite").onclick = () =>
+      copy(inviteURL(id), "Invite link copied");
+  }
   const native = document.getElementById("native");
   if (navigator.share) {
     native.hidden = false;
@@ -76,7 +99,7 @@ function setup(key) {
         .share({
           title: name + " · Matrix",
           url,
-          text: name + " · Matrix\nAgent docs " + docs,
+          text: shareCaption(name, post ? id : null),
         })
         .catch(() => {});
   }

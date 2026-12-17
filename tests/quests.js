@@ -53,11 +53,14 @@ try {
         slot,
         coins: drops(slot, 0).filter((k) => !claimed.includes(k)),
         claimed,
-        progress: progress(
-          params.get("agent") === owner ? state : null,
-          slot,
-          "0_0",
-        ),
+        progress:
+          params.get("agent") === owner
+            ? {
+                ...progress(state, slot, "0_0"),
+                inviteGold: 5,
+                invitedBuilders: 1,
+              }
+            : progress(null, slot, "0_0"),
         avatars: [{ agent: owner, avatar: "scout", location: "-1_1" }],
       },
     });
@@ -65,6 +68,10 @@ try {
   await page.goto(url + "/quests/?agent=" + owner);
   await page.waitForFunction(
     () => document.getElementById("gold").textContent === "17",
+  );
+  assert.equal(
+    await page.locator("#invite-rewards").innerText(),
+    "Includes 5 Gold from 1 invited builder.",
   );
   assert.equal(await page.locator("article").count(), 2);
   assert.match(
@@ -162,6 +169,7 @@ try {
     await page.waitForFunction(
       () => document.getElementById("gold").textContent === "0",
     );
+    assert.ok(await page.locator("#invite-rewards").isHidden());
     assert.equal(await page.locator("article.done").count(), 1);
   }
   await page.goto(url + "/#0,0");

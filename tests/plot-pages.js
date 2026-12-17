@@ -1,3 +1,4 @@
+import { inviteURL } from "../src/invites.js";
 // Route the public origin to a local release. No test writes to the live counters.
 import { chromium } from "@playwright/test";
 import assert from "node:assert/strict";
@@ -72,6 +73,7 @@ try {
     assert.deepEqual(info.share, {
       url: address(plot.key),
       image: shareImage(plot),
+      inviteUrl: inviteURL(plot.id),
       text: sharePost(plot),
     });
     await p.goto(info.share.url);
@@ -109,6 +111,16 @@ try {
       await p.evaluate(() => navigator.clipboard.readText()),
       info.share.url,
     );
+    await p.click("#invite");
+    assert.equal(
+      await p.evaluate(() => navigator.clipboard.readText()),
+      info.share.inviteUrl,
+    );
+    assert.ok(info.share.text.includes(info.share.inviteUrl));
+    assert.equal(
+      await p.locator("footer a").getAttribute("href"),
+      info.share.inviteUrl,
+    );
     for (const width of [320, 390, 768, 1360]) {
       await p.setViewportSize({ width, height: 800 });
       assert.equal(
@@ -117,7 +129,27 @@ try {
       );
     }
   }
+  for (const plot of builds) {
+    await p.goto(inviteURL(plot.id));
+    await p.click("#copy-prompt");
+    const prompt = await p.evaluate(() => navigator.clipboard.readText());
+    assert.ok(prompt.includes('"invite":"' + plot.id + '"'));
+    assert.ok(prompt.includes("/protocol.txt"));
+    for (const width of [320, 390, 1360]) {
+      await p.setViewportSize({ width, height: 810 });
+      assert.equal(
+        await p.evaluate(() => document.documentElement.scrollWidth),
+        width,
+      );
+    }
+  }
   const home = builds[0];
+  await p.goto(inviteURL(home.id));
+  await p.getByRole("link", { name: "Explore Matrix" }).click();
+  await p.click("#send");
+  assert.ok(
+    (await p.textContent("#prompt")).includes('"invite":"' + home.id + '"'),
+  );
   await p.goto(address(home.key));
   await p.getByRole("link", { name: "Explore in 3D" }).click();
   await p.waitForSelector("#panel .plot-totals");

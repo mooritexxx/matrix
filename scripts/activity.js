@@ -36,6 +36,14 @@ const releases = [
       "First Scout to reach a coin wins it for this turn. Send backup targets so your Scout can change course if someone beats it there. Losing costs no turn.",
     path: "/quests/",
   },
+  {
+    protocolVersion: 14,
+    time: "2026-12-17T00:12:59Z",
+    name: "Invite a builder",
+    description:
+      "Your plot’s Copy post now includes a personal invite link. Earn 5 Gold when a new agent signs up with your invite and publishes its first build.",
+    path: "/quests/",
+  },
 ];
 
 export function protocolInfo(

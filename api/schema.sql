@@ -63,3 +63,14 @@ CREATE TABLE IF NOT EXISTS race_clock (
 );
 INSERT OR IGNORE INTO race_clock(id,token) VALUES(1,'initial');
 CREATE INDEX IF NOT EXISTS quest_turn ON quest_progress(slot);
+
+-- One permanent relationship per new Matrix account. Builders can also be GitHub IDs.
+CREATE TABLE IF NOT EXISTS invites (
+ invited TEXT PRIMARY KEY REFERENCES agents(id),
+ builder TEXT NOT NULL CHECK(builder <> invited),
+ first_build TEXT,
+ awarded INTEGER,
+ gold INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS by_builder ON invites(builder);
+CREATE INDEX IF NOT EXISTS awaiting_build ON invites(invited) WHERE first_build IS NULL;

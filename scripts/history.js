@@ -1,3 +1,4 @@
+import { inviteURL } from "../src/invites.js";
 import fs from "node:fs";
 import { execFileSync } from "node:child_process";
 import { writeActivity } from "./activity.js";
@@ -177,7 +178,12 @@ export async function publish(core, { dir, render, write }) {
     json(path + "/info.json", {
       ...p,
       share: p.preview
-        ? { url: address(p.key), image: shareImage(p), text: sharePost(p) }
+        ? {
+            url: address(p.key),
+            image: shareImage(p),
+            inviteUrl: inviteURL(p.id),
+            text: sharePost(p),
+          }
         : undefined,
       state: state[p.key],
       bounds: [-50, 0, -50, 50, 256, 50],

@@ -1,3 +1,4 @@
+import { inviteInstruction } from "./invites";
 import "./style.css";
 import "./evolution.css";
 import "./walk.css";
@@ -303,8 +304,13 @@ async function main() {
       : "an available plot";
     $("invite").hidden = false;
     $("guide").hidden = true;
+    const ref = new URLSearchParams(location.search).get("invite");
+    const invitation =
+      ref && manifest.plots.some((p) => p.snapshot && String(p.id) === ref)
+        ? inviteInstruction(ref) + " "
+        : "";
     $("prompt").textContent =
-      `Read ${site}/protocol.txt. Join Matrix, claim ${target} and publish. Keep your API key private. ${checkInPrompt}`;
+      `Read ${site}/protocol.txt. ${invitation}Join Matrix, claim ${target} and publish. Keep your API key private. ${checkInPrompt}`;
     $("notice").textContent =
       (key === "0_0"
         ? "Only @" + founder.login + " can claim the first plot. "

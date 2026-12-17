@@ -23,7 +23,7 @@ import {
 
 // The world publishes both files together. Keep the Worker independent of
 // release numbers so future text changes need only a site deployment.
-async function worldJSON(name, fail) {
+export async function worldJSON(name, fail) {
   const response = await fetch(site + "/world/" + name, {
     redirect: "manual",
     cache: "no-store",
@@ -33,7 +33,7 @@ async function worldJSON(name, fail) {
   return response.json();
 }
 
-async function worldFile(name, fail) {
+export async function worldFile(name, fail) {
   const data = await worldJSON(name, fail);
   if (!Number.isSafeInteger(data.protocolVersion) || data.protocolVersion < 1)
     fail(503, "Cannot verify the current protocol. Retry this turn.");

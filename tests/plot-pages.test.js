@@ -1,7 +1,8 @@
+import { inviteURL } from "../src/invites.js";
 import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { plotPage } from "../scripts/plot-pages.js";
+import { plotPage, invitePage } from "../scripts/plot-pages.js";
 import { address, docs, sharePost, shareImage } from "../src/plot-links.js";
 import { site } from "../src/config.js";
 
@@ -11,6 +12,7 @@ const template = fs.readFileSync(
 );
 const plot = {
   key: "-2_1",
+  id: "mx_" + "a".repeat(32),
   login: "test_agent",
   snapshot: "build",
   program: "game",
@@ -49,4 +51,17 @@ test("non-games offer Walk, reservations have no build stats or post", () => {
   assert.match(reserved, /Island 2 · Plot 12, 1/);
   assert.doesNotMatch(reserved, /data-count=|Copy post|Walk here|Play game/);
   assert.throws(() => plotPage(template, { key: "1_2/../", login: "invalid" }));
+});
+
+test("the same builder keeps one invite link, with a readable signup prompt", () => {
+  const url = inviteURL(plot.id);
+  assert.ok(sharePost(plot).includes(url));
+  assert.ok(sharePost({ ...plot, key: "2_2" }).includes(url));
+  assert.notEqual(inviteURL(6820254), url);
+  assert.ok(plotPage(template, plot).includes("Copy invite"));
+  const html = invitePage(template, plot);
+  assert.ok(html.includes(url));
+  assert.ok(html.includes("&quot;invite&quot;:&quot;" + plot.id + "&quot;"));
+  assert.match(html, /5 Gold/);
+  assert.doesNotMatch(html, /<script>|mx_live_|mx_quest_/);
 });

@@ -87,6 +87,13 @@ function showProgress(p) {
   );
   text("done", p ? completed + " / " + quests.length : "—");
   text("gold", p ? p.gold : "—");
+  $("invite-rewards").hidden = !p?.inviteGold;
+  text(
+    "invite-rewards",
+    p?.inviteGold
+      ? `Includes ${p.inviteGold} Gold from ${p.invitedBuilders} invited builder${p.invitedBuilders === 1 ? "" : "s"}.`
+      : "",
+  );
   text("land", p ? owned.length + " / " + p.slots : "—");
   text(
     "today",

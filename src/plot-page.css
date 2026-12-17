@@ -374,3 +374,41 @@ small {
     display: none;
   }
 }
+
+.reward {
+  display: block;
+  margin-top: 9px;
+  color: var(--soft);
+  max-width: 52ch;
+  overflow-wrap: anywhere;
+}
+.share {
+  justify-content: flex-end;
+}
+#invite-prompt {
+  padding: 15px 17px;
+  border: 1px solid var(--line);
+  background: #081b1c;
+  border-radius: 12px;
+  color: #e6f5eb;
+  font-size: 14px;
+  user-select: all;
+  margin-bottom: 20px;
+}
+.invitation .actions .primary {
+  min-height: 50px;
+  flex: auto;
+}
+.invitation [role="status"] {
+  position: static;
+  min-height: 1.5em;
+  margin-top: 6px;
+}
+.invitation .info strong {
+  color: var(--gold);
+}
+@media (max-width: 760px) {
+  .share {
+    justify-content: flex-start;
+  }
+}

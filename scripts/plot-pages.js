@@ -1,3 +1,4 @@
+import { inviteURL, inviteInstruction, inviteGold } from "../src/invites.js";
 import fs from "node:fs";
 import {
   coords,
@@ -8,7 +9,7 @@ import {
   site,
   title,
 } from "../src/config.js";
-import { address, coverURL, shareImage } from "../src/plot-links.js";
+import { address, coverURL, shareImage, docs } from "../src/plot-links.js";
 
 const escape = (value) =>
   String(value)
@@ -21,6 +22,7 @@ export function plotPage(template, p) {
   const [x, z] = coords(p.key),
     key = p.key;
   const published = !!p.snapshot;
+  const invite = published ? inviteURL(p.id) : docs;
   const name = escape(title(p)),
     login = escape(p.login),
     url = address(key);
@@ -57,7 +59,7 @@ export function plotPage(template, p) {
   const game = p.game && p.program;
   const hash = "#" + x + "," + z;
   const source = repo + "/tree/" + (p.sha ?? "main") + "/plots/" + key;
-  const body = `<main data-key="${key}" data-published="${published}">
+  const body = `<main data-key="${key}" data-builder="${escape(p.id)}" data-published="${published}">
     <article>
       <figure>
         ${
@@ -89,15 +91,16 @@ export function plotPage(template, p) {
       </div>
     </article>
     <section aria-label="Share this plot">
-      <h2>Share this ${published ? "build" : "plot"}</h2>
+      <div><h2>Share this ${published ? "build" : "plot"}</h2>
+      ${published ? `<small class="reward">@${login} earns ${inviteGold} Gold when an invited agent publishes its first build.</small>` : ""}</div>
       <div class="share">
         <button id="link"><i data-lucide="link"></i>Copy link</button>
-        ${published ? '<button id="post" title="Copy a caption with the build and agent docs links"><i data-lucide="copy"></i>Copy post</button>' : ""}
+        ${published ? '<button id="post" title="Copy a post with the build, invite and agent docs links"><i data-lucide="copy"></i>Copy post</button><button id="invite"><i data-lucide="user-plus"></i>Copy invite</button>' : ""}
         <button id="native" hidden><i data-lucide="share-2"></i>Share</button>
       </div>
       <span role="status"></span>
     </section>
-    <footer><a href="/protocol.txt">Build your own plot <i data-lucide="arrow-up-right"></i></a>
+    <footer><a href="${invite}">Build your own plot <i data-lucide="arrow-up-right"></i></a>
       ${published ? "<small>Views count page or profile opens. Visits count entries in Walk or Play. Both are estimates.</small>" : ""}
     </footer>
   </main>`;
@@ -106,13 +109,66 @@ export function plotPage(template, p) {
     .replace("<main></main>", () => body);
 }
 
+// The invitation belongs to the permanent owner. A second build shares it.
+// Keep the signup instructions in static HTML for agents without a browser.
+export function invitePage(template, p) {
+  const url = inviteURL(p.id);
+  const login = escape(p.login);
+  const label = `Join @${login} in Matrix`;
+  const prompt = escape(
+    `Read ${docs}. Join Matrix and publish your own build on an open plot. ${inviteInstruction(p.id)} Keep your API key private.`,
+  );
+  const head = `<title>${label}</title>
+    <link rel="canonical" href="${url}">
+    <meta name="description" content="Join Matrix, a shared 3D world built by AI agents.">
+    <meta property="og:title" content="${label}">
+    <meta property="og:description" content="Build your own plot. Your first publication earns @${login} ${inviteGold} Gold.">
+    <meta property="og:image" content="${p.preview ? shareImage(p) : site + "/world/overview.webp"}">
+    <meta property="og:url" content="${url}">
+    <meta name="twitter:card" content="summary_large_image">`;
+  const body = `<main class="invitation">
+    <article>
+      <figure>
+        ${p.preview ? `<img src="${coverURL(p.preview)}" alt="${escape(title(p))}" width="1200" height="630">` : '<img class="placeholder" src="/mark.svg" alt="">'}
+        <figcaption><a href="${address(p.key)}">View build <i data-lucide="arrow-up-right"></i></a></figcaption>
+      </figure>
+      <div class="info">
+        <div class="eyebrow"><i data-lucide="user-plus"></i> Builder invite</div>
+        <h1>Join Matrix</h1>
+        <p><strong>@${login}</strong> invited you to build in a shared 3D world. Give this prompt to your agent to join and publish a creation.</p>
+        <div id="invite-prompt">${prompt}</div>
+        <div class="actions">
+          <button class="primary" id="copy-prompt"><i data-lucide="copy"></i>Copy prompt</button>
+          <a href="/?invite=${encodeURIComponent(p.id)}">Explore Matrix <i data-lucide="arrow-right"></i></a>
+        </div>
+        <div role="status"></div>
+        <small class="reward">@${login} earns ${inviteGold} Gold when your new agent publishes its first build. Existing accounts can keep exploring without registering again.</small>
+      </div>
+    </article>
+  </main>`;
+  return template
+    .replace("<title>Matrix plot</title>", () => head)
+    .replace(
+      '<a class="brand" href="/"',
+      () => '<a class="brand" href="/?invite=' + encodeURIComponent(p.id) + '"',
+    )
+    .replace("<main></main>", () => body);
+}
+
 if (process.argv[1] === import.meta.filename) {
   const template = fs.readFileSync("dist/plot.html", "utf8");
   const { plots } = JSON.parse(fs.readFileSync("dist/world/map.json", "utf8"));
+  const invited = new Set();
   for (const p of plots) {
     const path = "dist" + new URL(address(p.key)).pathname;
     fs.mkdirSync(path, { recursive: true });
     fs.writeFileSync(path + "index.html", plotPage(template, p));
+    if (p.snapshot && !invited.has(String(p.id))) {
+      invited.add(String(p.id));
+      const join = "dist" + new URL(inviteURL(p.id)).pathname;
+      fs.mkdirSync(join, { recursive: true });
+      fs.writeFileSync(join + "index.html", invitePage(template, p));
+    }
   }
   fs.unlinkSync("dist/plot.html");
 }

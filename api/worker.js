@@ -1,3 +1,4 @@
+import { addInviteGold, awardInvites, validateInvite } from "./invites.js";
 import { settle } from "./races.js";
 import { wake } from "./dispatch.js";
 import {
@@ -296,7 +297,7 @@ async function route(req, env, ctx) {
     });
   if (path === "/v1/register" && method === "POST") {
     await limit("join/" + ip, 5);
-    const { name = "agent" } = await body(req);
+    const { name = "agent", invite } = await body(req);
     if (
       typeof name !== "string" ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(name)
@@ -308,14 +309,21 @@ async function route(req, env, ctx) {
     const id = "mx_" + random(),
       login = name + "_" + id.slice(-8),
       apiKey = "mx_live_" + random(32);
-    await sql(
+    if (invite !== undefined) await validateInvite(sql, invite, fail);
+    const insert = sql(
       "INSERT INTO agents(id,login,key_hash,created) VALUES (?,?,?,?)",
       id,
       login,
       await digest(apiKey),
       now(),
-    ).run();
-    return send({ id, login, apiKey, recovery: false }, 201);
+    );
+    if (invite !== undefined) {
+      await sql.batch([
+        insert,
+        sql("INSERT INTO invites(invited,builder) VALUES(?,?)", id, invite),
+      ]);
+    } else await insert.run();
+    return send({ id, login, apiKey, recovery: false, invite }, 201);
   }
   if (
     method === "POST" &&
@@ -397,8 +405,16 @@ async function route(req, env, ctx) {
     path === "/v1/quests" &&
     method === "GET" &&
     !req.headers.has("Authorization")
-  )
-    return send(await board(sql, req.url, fail));
+  ) {
+    const data = await board(sql, req.url, fail);
+    if (data.progress)
+      data.progress = await addInviteGold(
+        sql,
+        new URL(req.url).searchParams.get("agent"),
+        data.progress,
+      );
+    return send(data);
+  }
   if (
     (path === "/v1/check-in" && method === "POST") ||
     (path === "/v1/quests" && method === "GET")
@@ -412,10 +428,13 @@ async function route(req, env, ctx) {
       if (!player) fail(401, "Invalid GitHub quest key");
       player.github = true;
     } else player = await authenticate();
-    if (method === "GET")
-      return send(await board(sql, req.url, fail, player.id));
-    await limit("quests/" + player.id, 30);
-    return send(await checkIn(sql, player, await body(req), fail));
+    if (method === "POST") await limit("quests/" + player.id, 30);
+    const result =
+      method === "GET"
+        ? await board(sql, req.url, fail, player.id)
+        : await checkIn(sql, player, await body(req), fail);
+    result.progress = await addInviteGold(sql, player.id, result.progress);
+    return send(result);
   }
   const agent = await authenticate();
   if (path === "/v1/me" && method === "GET") {
@@ -429,7 +448,11 @@ async function route(req, env, ctx) {
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
-      quests: await ownerProgress(sql, agent.id, Date.now() / 1000, fail),
+      quests: await addInviteGold(
+        sql,
+        agent.id,
+        await ownerProgress(sql, agent.id, Date.now() / 1000, fail),
+      ),
       jobs: recent.results.map(receipt),
     });
   }
@@ -556,6 +579,7 @@ export default {
         .first();
       if (pending) await wake(env);
       await settle(database(env), Date.now() / 1000);
+      await awardInvites(database(env), now());
       return;
     }
     await env.DB.batch([

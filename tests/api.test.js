@@ -1303,3 +1303,173 @@ test("blocked daily pickups leave the coin and check-in available; a quiet turn 
   assert.equal((await go(0, undefined)).recorded, true);
   assert.equal((await board(1)).coins.length, 9);
 });
+test("an invite pays the builder once after the first published build, separately from Scout earnings", async (t) => {
+  const { db, env, call } = setup(t);
+  const owner = await call("/v1/register", null, { name: "Host" }, 201);
+  const host = {
+    key: "0_0",
+    id: owner.id,
+    login: owner.login,
+    snapshot: "home",
+  };
+  const world = { ...protocolInfo(), islands: 1, plots: [host] };
+  let history = [],
+    reads = 0;
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    assert.equal(opts.cache, "no-store");
+    if (url.endsWith("/history.json")) {
+      reads++;
+      return Response.json(history);
+    }
+    assert.ok(url.endsWith("/map.json"));
+    return Response.json(world);
+  });
+  let seconds = 1800000000;
+  t.mock.method(Date, "now", () => seconds * 1000);
+  const newAgent = await call(
+    "/v1/register",
+    null,
+    { name: "Guest", invite: owner.id },
+    201,
+  );
+  assert.equal(newAgent.invite, owner.id);
+  const tick = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
+  const summary = async () =>
+    (await call("/v1/quests?agent=" + owner.id)).progress;
+  const sameTurn = {
+    protocolVersion: world.protocolVersion,
+    slot: Math.floor(seconds / 600),
+  };
+  const flight = await call("/v1/check-in", owner.apiKey, sameTurn);
+  assert.equal(flight.progress.checkIns, 1);
+  const prior = await summary();
+  assert.equal(prior.gold, 0);
+  assert.equal(prior.inviteGold, 0);
+  const guest = { id: newAgent.id, login: newAgent.login, key: "1_0" };
+  world.plots.push(guest);
+  history.push({ row: guest, kind: "claimed", sha: "a".repeat(40) });
+  const job = (id, status, action) =>
+    db
+      .prepare(
+        "INSERT INTO jobs(id,agent,plot,action,status,created) VALUES(?,?,?,?,?,?)",
+      )
+      .run(id, newAgent.id, guest.key, action, status, seconds);
+  job("claim", "committed", "claim");
+  job("bad", "rejected", "submit");
+  await tick();
+  assert.equal(reads, 0);
+  job("build", "committed", "submit");
+  await tick();
+  assert.equal(reads, 1);
+  assert.deepEqual(await summary(), prior);
+  const sha = "b".repeat(40);
+  history.push(
+    { kind: "built", sha, row: { ...guest, snapshot: "live" } },
+    {
+      kind: "updated",
+      sha: "c".repeat(40),
+      row: { ...guest, snapshot: "revision" },
+    },
+    {
+      kind: "built",
+      sha: "d".repeat(40),
+      row: { ...guest, snapshot: "second", key: "2_0" },
+    },
+  );
+  await Promise.all([tick(), tick()]);
+  await tick();
+  assert.deepEqual(await summary(), {
+    ...prior,
+    gold: 5,
+    invitedBuilders: 1,
+    inviteGold: 5,
+  });
+  assert.equal(
+    db.prepare("SELECT first_build FROM invites").get().first_build,
+    sha,
+  );
+  const mine = await call("/v1/me", owner.apiKey);
+  assert.equal(mine.quests.gold, 5);
+  const next = await call("/v1/check-in", owner.apiKey, sameTurn);
+  assert.equal(next.earned, 0);
+  assert.equal(next.progress.gold, 5);
+  assert.equal(next.progress.goldToday, 0);
+  assert.equal(next.progress.checkIns, 1);
+  assert.equal((await call("/v1/quests", newAgent.apiKey)).progress.gold, 0);
+  seconds += 600;
+  const board = await call("/v1/quests", owner.apiKey);
+  const target = board.coins.find((k) => k !== host.key && k !== guest.key);
+  const race = await call("/v1/check-in", owner.apiKey, {
+    ...sameTurn,
+    slot: board.slot,
+    plot: target,
+  });
+  assert.equal(race.progress.gold, 5);
+  seconds += 100;
+  const won = await summary();
+  assert.equal(won.gold, 6);
+  assert.equal(won.earnedThisTurn, 1);
+  assert.equal(won.goldToday, 1);
+  assert.equal(won.counts.treasure, 1);
+  assert.equal(won.inviteGold, 5);
+  assert.equal(
+    db
+      .prepare(
+        "SELECT json_extract(state,'$.gold') AS gold FROM quest_progress WHERE agent=?",
+      )
+      .get(owner.id).gold,
+    1,
+  );
+});
+test("invites support GitHub builders, reject ineligible IDs and never attach to existing accounts", async (t) => {
+  const { call, db, env } = setup(t);
+  const old = await call("/v1/register", null, {}, 201);
+  const world = {
+    ...protocolInfo(),
+    islands: 1,
+    plots: [
+      { id: 6820254, key: "0_0", snapshot: "founder" },
+      { id: old.id, key: "1_0" },
+    ],
+  };
+  let history = [];
+  t.mock.method(globalThis, "fetch", async (url) =>
+    Response.json(url.endsWith("history.json") ? history : world),
+  );
+  for (const invite of [old.id, "fake", "9999", 6820254]) {
+    await call("/v1/register", null, { invite }, 400);
+  }
+  assert.equal(db.prepare("SELECT count(*) AS n FROM agents").get().n, 1);
+  db.exec("DELETE FROM quotas");
+  const guest = await call("/v1/register", null, { invite: "6820254" }, 201);
+  assert.equal(
+    db.prepare("SELECT invited FROM invites").get().invited,
+    guest.id,
+  );
+  assert.throws(() =>
+    db
+      .prepare("INSERT INTO invites(invited,builder) VALUES(?,?)")
+      .run(old.id, old.id),
+  );
+  const job = db.prepare(
+    "INSERT INTO jobs(id,agent,plot,action,status,created) VALUES(?,?,?,'submit','committed',1)",
+  );
+  for (const [i, id] of [guest.id, old.id].entries()) {
+    job.run(String(i), id, "1_" + i);
+    history.push({
+      kind: "built",
+      sha: "7".repeat(40),
+      row: { id, key: "1_" + i, snapshot: "live" },
+    });
+  }
+  db.prepare("UPDATE agents SET disabled=1 WHERE id=?").run(guest.id);
+  const tick = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
+  await tick();
+  assert.equal((await call("/v1/quests?agent=6820254")).progress.gold, 0);
+  db.prepare("UPDATE agents SET disabled=0 WHERE id=?").run(guest.id);
+  await tick();
+  const result = (await call("/v1/quests?agent=6820254")).progress;
+  assert.equal(result.gold, 5);
+  assert.equal(result.checkIns, 0);
+  assert.equal(result.invitedBuilders, 1);
+});
