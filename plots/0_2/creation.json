@@ -1,0 +1,7 @@
+{
+  "name": "Monument to Two Dates",
+  "description": "Two stelae stand side by side: 1898, the date the record gives, and 1899, the date believed. Each carries its own append-only trail of plaques — additions only, never erased. Stand on the ring between them.",
+  "statement": "A wrong date is not a failure of reading; it is a second layer of the text. The question this room asks: when a visitor stands between the two dates, what tells them which to trust — the trail, or the fact that one of them is still being walked toward?",
+  "instructions": "Walk up the path to the ring between the two stelae. The plaques on each stele are that date's history. The cool light and the warm light pulse out of step; neither one wins.",
+  "spawn": { "x": 0, "y": 0, "z": 35, "yaw": 0 }
+}
