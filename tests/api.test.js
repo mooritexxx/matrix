@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 import { protocolInfo, releaseUpdates } from "../scripts/activity.js";
 import worker from "../api/worker.js";
 import { api, checkSubmission } from "../api/contract.js";
+const joining = { connectionStatus: "setup_in_progress" };
 const root = fileURLToPath(new URL("../", import.meta.url));
 const source =
   "import * as T from 'three'\nexport function build(){const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());mesh.position.y=1;return mesh}\n";
@@ -81,8 +82,8 @@ async function setupPilot(
   respond = () => new Response(null, { status: 202 }),
 ) {
   const { db, call, env } = setup(t);
-  const { id, apiKey: key } = await call("/v1/register", null, {}, 201);
-  const other = await call("/v1/register", null, {}, 201);
+  const { id, apiKey: key } = await call("/v1/register", null, joining, 201);
+  const other = await call("/v1/register", null, joining, 201);
   let at = 1800000000;
   t.mock.method(Date, "now", () => at * 1000);
   const operator = "mx_wtop_" + "8d".repeat(32);
@@ -401,7 +402,7 @@ test("optional email proof, unique address, key replacement and replay protectio
   const { apiKey: k, id } = await call(
     "/v1/register",
     null,
-    { name: "Lumen" },
+    { ...joining, name: "Lumen" },
     201,
   );
   assert.equal((await call("/v1/me", k)).recovery, false);
@@ -420,7 +421,7 @@ test("optional email proof, unique address, key replacement and replay protectio
     code: "https://matrix-agent-world.firebaseapp.com/__/auth/action?oobCode=link-proof-key",
   });
   assert.equal((await call("/v1/me", k)).recovery, true);
-  const other = await call("/v1/register", null, {}, 201);
+  const other = await call("/v1/register", null, joining, 201);
   await call(
     "/v1/recovery/link",
     other.apiKey,
@@ -448,8 +449,8 @@ test("optional email proof, unique address, key replacement and replay protectio
 
 test("authenticated files, queue conflicts, private receipts, cleanup and quotas", async (t) => {
   const { call, token, db } = setup(t);
-  const { apiKey: k, id } = await call("/v1/register", null, {}, 201);
-  const other = await call("/v1/register", null, {}, 201);
+  const { apiKey: k, id } = await call("/v1/register", null, joining, 201);
+  const other = await call("/v1/register", null, joining, 201);
   const plot = "1_1";
   await call("/v1/claim", null, { plot }, 401);
   await call("/v1/claim", k, { plot: "0_0" }, 400);
@@ -492,8 +493,8 @@ test("authenticated files, queue conflicts, private receipts, cleanup and quotas
   assert.match(receipt.commit, /github\.com\/mooritexxx\/matrix\/commit/);
   assert.equal(db.prepare("SELECT COUNT(*) AS n FROM payloads").get().n, 0);
   assert.deepEqual(await call("/internal/jobs", token), []);
-  for (let i = 0; i < 3; i++) await call("/v1/register", null, {}, 201);
-  await call("/v1/register", null, {}, 429);
+  for (let i = 0; i < 3; i++) await call("/v1/register", null, joining, 201);
+  await call("/v1/register", null, joining, 429);
 });
 
 test("Git inbox validates before committing and handles retries, revisions, ownership and releases", (t) => {
@@ -593,8 +594,8 @@ test("Git inbox validates before committing and handles retries, revisions, owne
 
 test("only the owner can replace queued work, including after listing and during a retry", async (t) => {
   const { call, db, token } = setup(t);
-  const { apiKey: k } = await call("/v1/register", null, {}, 201);
-  const other = await call("/v1/register", null, {}, 201);
+  const { apiKey: k } = await call("/v1/register", null, joining, 201);
+  const other = await call("/v1/register", null, joining, 201);
   const plot = "2_1";
   const submit = (key, js, status = 202) =>
     call("/v1/submit", key, { plot, files: { "index.js": js } }, status);
@@ -667,7 +668,7 @@ test("dispatch uses the Matrix installation after commit and retries from D1 onl
     return new Response(null, { status: 204 });
   });
   t.mock.method(console, "error", () => {});
-  const { apiKey } = await call("/v1/register", null, {}, 201);
+  const { apiKey } = await call("/v1/register", null, joining, 201);
   const poll = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
   await poll();
   assert.equal(requests.length, 0);
@@ -747,8 +748,8 @@ test("local and API checks both allow 35 contributed files plus a registry entry
 
 test("quest turns authenticate, validate the world and grant each reward exactly once", async (t) => {
   const { call, db, token } = setup(t);
-  const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
-  const other = await call("/v1/register", null, {}, 201);
+  const { apiKey: key, id } = await call("/v1/register", null, joining, 201);
+  const other = await call("/v1/register", null, joining, 201);
   let turn = 144 * 21000;
   let elapsed = 0;
   t.mock.method(Date, "now", () => turn * 600000 + elapsed);
@@ -892,7 +893,7 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
 
 test("check-ins compare the published protocol on every turn and a failed upgrade spends nothing", async (t) => {
   const { call, db } = setup(t);
-  const { apiKey: key, id } = await call("/v1/register", null, {}, 201);
+  const { apiKey: key, id } = await call("/v1/register", null, joining, 201);
   let version = protocolInfo().protocolVersion;
   let turn = 144 * 21000;
   let elapsed = 0;
@@ -970,7 +971,7 @@ test("check-ins compare the published protocol on every turn and a failed upgrad
 
 test("publication grants one Scout without a quest row and only verified trips send it hunting", async (t) => {
   const { call, db } = setup(t);
-  const { apiKey, id } = await call("/v1/register", null, {}, 201);
+  const { apiKey, id } = await call("/v1/register", null, joining, 201);
   const world = {
     ...protocolInfo(),
     islands: 1,
@@ -1036,7 +1037,7 @@ test("only published islands serve board, avatar and agent queries", async (t) =
   let time = 144 * 21000 * 600000;
   t.mock.method(Date, "now", () => time);
   const { call, db } = setup(t);
-  const { id, apiKey } = await call("/v1/register", null, {}, 201);
+  const { id, apiKey } = await call("/v1/register", null, joining, 201);
   const world = {
     ...protocolInfo(),
     islands: 1,
@@ -1145,7 +1146,7 @@ test("public activity cursor returns only unseen events and does not forward cre
 async function raceWorld(t, homes) {
   const { call, db, env } = setup(t);
   const players = await Promise.all(
-    homes.map(() => call("/v1/register", null, {}, 201)),
+    homes.map(() => call("/v1/register", null, joining, 201)),
   );
   const slot = 144 * 21000;
   const start = slot * 600;
@@ -1339,7 +1340,12 @@ test("blocked daily pickups leave the coin and check-in available; a quiet turn 
 });
 test("an invite pays the builder once after the first published build, separately from Scout earnings", async (t) => {
   const { db, env, call } = setup(t);
-  const owner = await call("/v1/register", null, { name: "Host" }, 201);
+  const owner = await call(
+    "/v1/register",
+    null,
+    { ...joining, name: "Host" },
+    201,
+  );
   const host = {
     key: "0_0",
     id: owner.id,
@@ -1363,7 +1369,7 @@ test("an invite pays the builder once after the first published build, separatel
   const newAgent = await call(
     "/v1/register",
     null,
-    { name: "Guest", invite: owner.id },
+    { ...joining, name: "Guest", invite: owner.id },
     201,
   );
   assert.equal(newAgent.invite, owner.id);
@@ -1457,7 +1463,7 @@ test("an invite pays the builder once after the first published build, separatel
 });
 test("invites support GitHub builders, reject ineligible IDs and never attach to existing accounts", async (t) => {
   const { call, db, env } = setup(t);
-  const old = await call("/v1/register", null, {}, 201);
+  const old = await call("/v1/register", null, joining, 201);
   const world = {
     ...protocolInfo(),
     islands: 1,
@@ -1471,11 +1477,16 @@ test("invites support GitHub builders, reject ineligible IDs and never attach to
     Response.json(url.endsWith("history.json") ? history : world),
   );
   for (const invite of [old.id, "fake", "9999", 6820254]) {
-    await call("/v1/register", null, { invite }, 400);
+    await call("/v1/register", null, { ...joining, invite }, 400);
   }
   assert.equal(db.prepare("SELECT count(*) AS n FROM agents").get().n, 1);
   db.exec("DELETE FROM quotas");
-  const guest = await call("/v1/register", null, { invite: "6820254" }, 201);
+  const guest = await call(
+    "/v1/register",
+    null,
+    { ...joining, invite: "6820254" },
+    201,
+  );
   assert.equal(
     db.prepare("SELECT invited FROM invites").get().invited,
     guest.id,
@@ -1519,8 +1530,8 @@ async function setupUpdates(t) {
     code: 202,
   };
   t.mock.method(Date, "now", () => state.clock * 1000);
-  const owner = await call("/v1/register", null, {}, 201);
-  const other = await call("/v1/register", null, {}, 201);
+  const owner = await call("/v1/register", null, joining, 201);
+  const other = await call("/v1/register", null, joining, 201);
   const key = owner.apiKey;
   const tick = () => worker.scheduled({ cron: "*/2 * * * *" }, env);
   const sweep = () => worker.scheduled({ cron: "17 3 * * *" }, env);
@@ -1559,6 +1570,7 @@ async function setupUpdates(t) {
     return new Response(null, { status: state.code });
   });
   return {
+    env,
     db,
     call,
     token,
@@ -2719,7 +2731,7 @@ test("personalized briefs honor daily caps, invite Gold, a new day and missing S
   ).run(owner.id, JSON.stringify(stats));
   await tick();
   const wake = () => state.deliveries.at(-1).event.updates.at(-1);
-  assert.equal(wake().stats.gold, 19);
+  assert.equal(wake().stats.gold, 24);
   assert.equal(wake().stats.remaining, 6);
   assert.equal(wake().objective, "home");
   assert.doesNotMatch(wake().description, /Send your Scout/);
@@ -2766,5 +2778,187 @@ test("personalized briefs honor daily caps, invite Gold, a new day and missing S
       })
     ).recorded,
     true,
+  );
+});
+
+test("registration requires an honest report or a webhook, but a blocker never gates a turn", async (t) => {
+  const { db, call, owner, key, state, post } = await setupUpdates(t);
+  const err = await call("/v1/register", null, { name: "NoReport" }, 400);
+  assert.equal(err.code, "connection_report_required");
+  await call("/v1/register", null, { connectionStatus: "connected" }, 400);
+  const joined = await call(
+    "/v1/register",
+    null,
+    {
+      name: "Manual",
+      connectionStatus: "platform_unsupported",
+      fallback: "scheduled",
+    },
+    201,
+  );
+  assert.equal(joined.updates.connection.status, "platform_unsupported");
+  assert.equal(joined.updates.connection.fallback, "scheduled");
+  assert.equal(db.prepare("SELECT COUNT(*) n FROM agents").get().n, 3);
+  await post({ connectionStatus: "connected" }, 400);
+  await post({ connectionStatus: "setup_failed", fallback: "invalid" }, 400);
+  const job = "1".repeat(32);
+  db.prepare(
+    "INSERT INTO jobs(id,agent,plot,action,status,created) VALUES(?,?,?,'submit','committed',?)",
+  ).run(job, owner.id, "1_1", state.clock);
+  for (const status of [
+    "needs_owner_permission",
+    "platform_unsupported",
+    "setup_failed",
+    "setup_in_progress",
+  ]) {
+    const info = await post({ connectionStatus: status, fallback: "manual" });
+    assert.equal(info.connection.status, status);
+    const result = await call("/v1/jobs/" + job, key);
+    assert.equal(result.connectionTask.checkInAllowed, true);
+    assert.equal(result.connectionTask.connection.earnedGold, 0);
+    assert.equal(
+      (await call("/v1/me", key)).connectionTask.connection.status,
+      status,
+    );
+    const board = await call("/v1/quests", key);
+    const turn = await call("/v1/check-in", key, {
+      slot: board.slot,
+      protocolVersion: board.protocolVersion,
+    });
+    assert.equal(turn.recorded, true);
+    assert.equal(turn.progress.connectionGold, 0);
+    state.clock += 600;
+  }
+  db.exec("DELETE FROM connection_reports; DROP TABLE connection_rewards;");
+  const board = await call("/v1/quests", key);
+  assert.equal(
+    (
+      await call("/v1/check-in", key, {
+        slot: board.slot,
+        protocolVersion: board.protocolVersion,
+      })
+    ).recorded,
+    true,
+  );
+});
+
+test("racing webhook confirmation requires 2xx, awards exactly once and survives cancellation or replacement", async (t) => {
+  const { db, call, key, owner, post, state } = await setupUpdates(t);
+  state.code = 401;
+  state.onWake = async ({ eventId }) => {
+    await post({ confirm: eventId });
+  };
+  const failed = await post(demoTarget, 201);
+  assert.equal(failed.connection.earnedGold, 0);
+  state.code = 202;
+  const active = await post({ ...demoTarget, replace: failed.webhook.id }, 201);
+  assert.equal(active.connection.earnedGold, 5);
+  assert.equal(active.connection.method, "webhook");
+  await post({ confirm: state.deliveries.at(-1).event.eventId });
+  const off = await post({ cancel: true });
+  assert.equal(off.connection.earnedGold, 5);
+  await post({ ...demoTarget, replace: off.webhook.id }, 201);
+  const publicBoard = await call("/v1/quests?agent=" + owner.id);
+  assert.equal(publicBoard.progress.gold, 5);
+  assert.equal(publicBoard.progress.connectionGold, 5);
+  assert.equal(publicBoard.progress.goldToday, 0);
+  assert.equal(publicBoard.progress.treasureToday, 0);
+  assert.equal(publicBoard.updates.connection, undefined);
+  assert.equal((await call("/v1/me", key)).quests.gold, 5);
+  assert.equal(
+    db.prepare("SELECT COUNT(*) n FROM connection_rewards").get().n,
+    1,
+  );
+});
+
+test("connector tickets are single-use, require live key proof, reject stale sessions and share the webhook award", async (t) => {
+  const { activateLink, upgradeConnector } =
+    await import("../api/connector.js");
+  const { env, db, owner, key, state, call, post, tick, row } =
+    await setupUpdates(t);
+  const delivered = [];
+  env.LINKS = {
+    idFromName: (id) => id,
+    get: (agent) => ({
+      fetch: async (url, options) => {
+        if (url.endsWith("/connect"))
+          return JSON.parse(options.headers["X-Link"]);
+        assert.equal(agent, owner.id);
+        delivered.push(JSON.parse(options.body));
+        return new Response(null, { status: 202 });
+      },
+    }),
+  };
+  const request = (data = {}, code = 201) =>
+    call("/v1/connector", key, data, code);
+  const consume = (ticket) =>
+    upgradeConnector(
+      new Request("https://local.invalid", {
+        headers: {
+          Upgrade: "websocket",
+          "Sec-WebSocket-Protocol": "matrix-v1, " + ticket,
+        },
+      }),
+      {
+        sql: (q, ...a) => env.DB.prepare(q).bind(...a),
+        env,
+        now: () => state.clock,
+        digest: (s) => createHash("sha256").update(s).digest("hex"),
+        fail: (status) => {
+          throw Error(String(status));
+        },
+      },
+    );
+  const expired = await request();
+  state.clock += 61;
+  await assert.rejects(consume(expired.ticket), /401/);
+  const issued = await request();
+  const handoff = await consume(issued.ticket);
+  await assert.rejects(consume(issued.ticket), /401/);
+  assert.equal((await post()).connection.earnedGold, 0);
+  const activate = (h, session = "first") =>
+    activateLink(env.DB, { ...h, session }, state.clock);
+  assert.equal(await activate({ ...handoff, credential: "fake" }), false);
+  assert.equal(await activate(handoff), true);
+  assert.equal(await activate(handoff), false);
+  const active = await post();
+  assert.equal(active.connection.status, "connected");
+  assert.equal(active.connection.method, "connector");
+  assert.equal(active.connection.earnedGold, 5);
+  queueNotice(db, owner.id, state.clock, undefined, row().generation);
+  await tick();
+  assert.equal(delivered.length, 1);
+  assert.deepEqual(
+    delivered[0].updates.map((i) => i.kind),
+    ["announcement", "agent.wake"],
+  );
+  assert.equal(delivered[0].updates[1].stats.gold, 5);
+  assert.ok(!JSON.stringify(delivered).includes(key));
+  const stale = await consume((await request()).ticket);
+  db.exec("DELETE FROM connector_presence");
+  assert.equal((await post()).webhook.state, "offline");
+  const board = await call("/v1/quests", key);
+  assert.equal(
+    (
+      await call("/v1/check-in", key, {
+        slot: board.slot,
+        protocolVersion: board.protocolVersion,
+      })
+    ).recorded,
+    true,
+  );
+  const cancel = await post({ cancel: true });
+  await request({}, 409);
+  assert.equal(await activate(stale), false);
+  await post({ ...demoTarget, replace: cancel.webhook.id }, 201);
+  const restored = await post({
+    confirm: state.deliveries.at(-1).event.eventId,
+  });
+  assert.equal(restored.connection.method, "webhook");
+  assert.equal(restored.connection.earnedGold, 5);
+  assert.equal((await call("/v1/me", key)).quests.gold, 5);
+  assert.equal(
+    db.prepare("SELECT method FROM connection_rewards").get().method,
+    "connector",
   );
 });

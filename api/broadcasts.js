@@ -7,7 +7,9 @@ export const eligibleReceivers = `SELECT h.agent,h.generation
  FROM update_hooks h
  JOIN (SELECT id AS agent,key_hash FROM agents WHERE disabled=0 UNION ALL
        SELECT owner,key_hash FROM quest_keys) a ON a.agent=h.agent AND a.key_hash=h.credential
- WHERE h.auth IS NOT NULL AND h.confirmed IS NOT NULL AND h.probe BETWEEN 200 AND 299 AND h.attempts<5`;
+ WHERE h.auth IS NOT NULL AND h.confirmed IS NOT NULL AND h.probe BETWEEN 200 AND 299 AND h.attempts<5
+ AND (h.auth<>'connector' OR EXISTS(SELECT 1 FROM connector_presence p
+   WHERE p.agent=h.agent AND p.generation=h.generation AND p.seen>unixepoch()-150))`;
 
 // One stable item across push attempts and inbox reads.
 function notice(row) {

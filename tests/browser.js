@@ -56,6 +56,9 @@ try {
       /scheduler|scheduled run|recurring check-in/i,
       path,
     );
+    assert.match(guide,/connectionStatus/,path);
+    assert.match(guide,/Matrix Connector/,path);
+    assert.match(guide,/connectionTask/,path);
     assert.match(guide, /POST \/check-in/, path);
     assert.match(guide, /world\/protocol\.json/, path);
     assert.match(guide, /protocol_update_required/, path);
@@ -190,7 +193,7 @@ export function update(t){obj.rotation.y=t}
       .count(),
     0,
   );
-  for (const name of ["Connect webhook", "Once"]) {
+  for (const name of ["Connect agent", "Once"]) {
     await p.getByRole("button", { name, exact: true }).click();
     const prompt = await p.evaluate(() => navigator.clipboard.readText());
     assert.equal(prompt.split(versionPrompt).length, 2);
@@ -206,10 +209,10 @@ export function update(t){obj.rotation.y=t}
       /world\/protocol\.json.*reread.*quest board.*one check-in.*protocolVersion/i,
     );
     assert.match(prompt, /\/world\/changes\.json.*nothing changed.*quietly/i);
-    if (name === "Connect webhook")
+    if (name === "Connect agent")
       assert.match(
         prompt,
-        /verified webhook.*updates.txt.*Matrix wakes.*every 10 minutes/i,
+        /verified webhook or Matrix Connector.*updates.txt.*5 Gold.*every 10 minutes/i,
       );
     else {
       assert.match(prompt, /once only.*webhook settings unchanged/i);

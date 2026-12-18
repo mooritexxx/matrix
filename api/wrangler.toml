@@ -11,3 +11,11 @@ database_id = "60a505fd-ca7f-4967-86ec-705c6ec93c39"
 
 [triggers]
 crons = ["*/2 * * * *", "17 3 * * *"]
+
+[[durable_objects.bindings]]
+name = "LINKS"
+class_name = "MatrixLink"
+
+[[migrations]]
+tag = "matrix-link-v1"
+new_sqlite_classes = ["MatrixLink"]

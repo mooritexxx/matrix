@@ -1,6 +1,13 @@
+import {
+  reportStatement,
+  validateReport,
+  publicationTask,
+} from "./connections.js";
+import { issueTicket, upgradeConnector } from "./connector.js";
+export { MatrixLink } from "./connector.js";
 import { pushBatches } from "./deliveries.js";
 import { observe } from "./monitor.js";
-import { addInviteGold, awardInvites, validateInvite } from "./invites.js";
+import { addBonusGold, awardInvites, validateInvite } from "./invites.js";
 import { settle } from "./races.js";
 import { wake } from "./dispatch.js";
 import {
@@ -299,6 +306,8 @@ async function route(req, env, ctx, trace) {
       ...inbox(now(), latest),
       inboxUnavailable: true,
     }));
+  if (path === "/v1/connector" && method === "GET")
+    return upgradeConnector(req, { sql, env, fail, digest, now });
   if (path === "/v1/test/webhook")
     return webhookTest(req, {
       env,
@@ -314,7 +323,16 @@ async function route(req, env, ctx, trace) {
     });
   if (path === "/v1/register" && method === "POST") {
     await limit("join/" + ip, 5);
-    const { name = "agent", invite, webhook } = await body(req);
+    const {
+      name = "agent",
+      invite,
+      webhook,
+      connectionStatus = webhook === undefined
+        ? undefined
+        : "setup_in_progress",
+      fallback = "none",
+    } = await body(req);
+    validateReport(connectionStatus, fallback, fail);
     if (
       typeof name !== "string" ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(name)
@@ -354,6 +372,9 @@ async function route(req, env, ctx, trace) {
       statements.push(
         sql("INSERT INTO invites(invited,builder) VALUES(?,?)", id, invite),
       );
+    statements.push(
+      reportStatement(sql, id, connectionStatus, fallback, now()),
+    );
     if (hook) statements.push(hook.statement);
     await sql.batch(statements);
     // Return the permanent key even if the receiver is slow or offline.
@@ -370,6 +391,7 @@ async function route(req, env, ctx, trace) {
           now(),
           undefined,
           hook?.pending ?? { state: "unconnected" },
+          { status: connectionStatus, fallback },
         ),
       },
       201,
@@ -463,7 +485,7 @@ async function route(req, env, ctx, trace) {
   ) {
     const data = await board(sql, req.url, fail);
     if (data.progress)
-      data.progress = await addInviteGold(
+      data.progress = await addBonusGold(
         sql,
         new URL(req.url).searchParams.get("agent"),
         data.progress,
@@ -480,6 +502,7 @@ async function route(req, env, ctx, trace) {
     return updatesRoute(req, { now, send, fail });
   if (
     path === "/v1/updates" ||
+    (path === "/v1/connector" && method === "POST") ||
     (path === "/v1/check-in" && method === "POST") ||
     (path === "/v1/quests" && method === "GET")
   ) {
@@ -496,6 +519,18 @@ async function route(req, env, ctx, trace) {
       Object.assign(trace, {
         agent: String(player.id),
         kind: path === "/v1/updates" ? "receiver" : path.slice(4),
+      });
+    if (path === "/v1/connector")
+      return issueTicket(req, {
+        player,
+        sql,
+        env,
+        fail,
+        digest,
+        limit,
+        body,
+        send,
+        now,
       });
     if (path === "/v1/updates")
       return updatesRoute(req, {
@@ -533,7 +568,7 @@ async function route(req, env, ctx, trace) {
         );
       }
     }
-    result.progress = await addInviteGold(sql, player.id, result.progress);
+    result.progress = await addBonusGold(sql, player.id, result.progress);
     result.updates = await notices(player, result.latestUpdate);
     delete result.latestUpdate;
     return send(result);
@@ -551,13 +586,20 @@ async function route(req, env, ctx, trace) {
       latestUpdate,
       protocolVersion,
     } = await ownerProgress(sql, agent.id, Date.now() / 1000, fail);
+    const updates = await notices(agent, latestUpdate);
     return send({
       id: agent.id,
       login: agent.login,
       recovery: !!agent.email_hash,
       protocolVersion,
-      updates: await notices(agent, latestUpdate),
-      quests: await addInviteGold(sql, agent.id, current),
+      updates,
+      ...publicationTask(
+        recent.results.find(
+          (job) => job.action === "submit" && job.status === "committed",
+        ),
+        updates,
+      ),
+      quests: await addBonusGold(sql, agent.id, current),
       jobs: recent.results.map(receipt),
     });
   }
@@ -568,7 +610,8 @@ async function route(req, env, ctx, trace) {
       agent.id,
     ).first();
     if (!job) fail(404, "Job not found");
-    return send({ ...receipt(job), updates: await notices(agent) });
+    const updates = await notices(agent);
+    return send({ ...receipt(job), updates, ...publicationTask(job, updates) });
   }
   if (
     method === "POST" &&
@@ -707,6 +750,12 @@ export default {
     await env.DB.batch([
       env.DB.prepare("DELETE FROM quotas WHERE expires < ?").bind(now()),
       cleanupUpdates(database(env), now()),
+      env.DB.prepare("DELETE FROM connector_tickets WHERE expires<=?").bind(
+        now(),
+      ),
+      env.DB.prepare("DELETE FROM connector_presence WHERE seen<=?").bind(
+        now() - 180,
+      ),
       env.DB.prepare("DELETE FROM wake_runs WHERE created < ?").bind(
         now() - 30 * 86400,
       ),

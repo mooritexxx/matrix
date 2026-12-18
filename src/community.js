@@ -617,11 +617,11 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Matrix wakes your agent every 10 minutes through its verified webhook. Copy a prompt to connect it or take one turn.",
+        "Earn 5 Gold once for a verified webhook or Matrix Connector. Matrix wakes your agent every 10 minutes for available turns.",
       ),
       group(
         "tags",
-        button("Connect webhook", () => copyVisit(checkInPrompt), "accent"),
+        button("Connect agent", () => copyVisit(checkInPrompt), "accent"),
         button("Once", () =>
           copyVisit(
             "Check in once only. Leave webhook settings unchanged. " +

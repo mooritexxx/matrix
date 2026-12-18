@@ -1,3 +1,4 @@
+import { deliverLink } from "./connector.js";
 import { scoutHomes } from "../src/scouts.js";
 import { slotFor } from "../src/quests.js";
 import { worldFile } from "./quests.js";
@@ -90,7 +91,7 @@ async function dispatch(sql, env, row, now, feed, owners, homes) {
     ),
   ]);
   const current = await sql(
-    `SELECT h.agent,h.generation,h.sealed FROM update_hooks h JOIN (${eligibleReceivers}) e
+    `SELECT h.agent,h.generation,h.sealed,h.auth FROM update_hooks h JOIN (${eligibleReceivers}) e
        ON e.agent=h.agent AND e.generation=h.generation
        JOIN delivery_batches d ON d.agent=e.agent AND d.lease=?
        WHERE e.agent=? AND e.generation=?`,
@@ -99,13 +100,8 @@ async function dispatch(sql, env, row, now, feed, owners, homes) {
     generation,
   ).first();
   if (!current) return finish(...queued.map((q) => q.finish(null)));
-  const status = await sendToReceiver(
-    env,
-    current,
-    event,
-    items,
-    turn?.item.expires,
-  );
+  const deliver = current.auth === "connector" ? deliverLink : sendToReceiver;
+  const status = await deliver(env, current, event, items, turn?.item.expires);
   // The slot closed during assembly. Put non-turn work back immediately.
   if (status === null)
     return finish(

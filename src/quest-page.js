@@ -87,6 +87,15 @@ function showProgress(p) {
   );
   text("done", p ? completed + " / " + quests.length : "—");
   text("gold", p ? p.gold : "—");
+  $("connection-reward").hidden = !p?.connectionGold;
+  text(
+    "connection-reward",
+    p?.connectionGold
+      ? "Includes " +
+          p.connectionGold +
+          " Gold for the first verified connection."
+      : "",
+  );
   $("invite-rewards").hidden = !p?.inviteGold;
   text(
     "invite-rewards",

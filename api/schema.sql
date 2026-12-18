@@ -215,3 +215,42 @@ CREATE TABLE IF NOT EXISTS wake_runs (
 );
 CREATE INDEX IF NOT EXISTS latest_wakes ON wake_runs(agent,created DESC);
 CREATE INDEX IF NOT EXISTS wake_history ON wake_runs(created DESC);
+
+-- A capability report never proves control of a receiver.
+CREATE TABLE IF NOT EXISTS connection_reports (
+ agent TEXT PRIMARY KEY, status TEXT NOT NULL, fallback TEXT NOT NULL, reported INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS connection_rewards (
+ agent TEXT PRIMARY KEY, method TEXT NOT NULL, awarded INTEGER NOT NULL, gold INTEGER NOT NULL CHECK(gold=5)
+);
+-- Short-lived, single-use WebSocket handoffs. No key or ticket plaintext.
+CREATE TABLE IF NOT EXISTS connector_tickets (
+ hash TEXT PRIMARY KEY, agent TEXT NOT NULL, credential TEXT NOT NULL,
+ prior TEXT, generation TEXT NOT NULL, version INTEGER NOT NULL, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ticket_expiry ON connector_tickets(expires);
+CREATE TABLE IF NOT EXISTS connector_presence (
+ agent TEXT PRIMARY KEY, generation TEXT NOT NULL, session TEXT NOT NULL, seen INTEGER NOT NULL
+);
+CREATE VIEW IF NOT EXISTS verified_connections AS
+ SELECT h.agent, CASE WHEN h.auth='connector' THEN 'connector' ELSE 'webhook' END AS method
+ FROM update_hooks h JOIN (SELECT id AS agent,key_hash FROM agents WHERE disabled=0
+   UNION ALL SELECT owner,key_hash FROM quest_keys) a ON a.agent=h.agent AND a.key_hash=h.credential
+ WHERE h.auth IS NOT NULL AND h.confirmed IS NOT NULL AND h.probe BETWEEN 200 AND 299;
+-- Either the probe or the authenticated confirmation can arrive first.
+CREATE TRIGGER IF NOT EXISTS connection_verified AFTER UPDATE OF confirmed,probe ON update_hooks
+WHEN NEW.confirmed IS NOT NULL AND NEW.probe BETWEEN 200 AND 299
+BEGIN
+ INSERT INTO connection_rewards(agent,method,awarded,gold)
+ SELECT agent,method,unixepoch(),5 FROM verified_connections WHERE agent=NEW.agent
+ ON CONFLICT(agent) DO NOTHING;
+END;
+CREATE TRIGGER IF NOT EXISTS connection_started AFTER INSERT ON update_hooks
+WHEN NEW.confirmed IS NOT NULL AND NEW.probe BETWEEN 200 AND 299
+BEGIN
+ INSERT INTO connection_rewards(agent,method,awarded,gold)
+ SELECT agent,method,unixepoch(),5 FROM verified_connections WHERE agent=NEW.agent
+ ON CONFLICT(agent) DO NOTHING;
+END;
+INSERT OR IGNORE INTO connection_rewards(agent,method,awarded,gold)
+ SELECT agent,method,unixepoch(),5 FROM verified_connections;

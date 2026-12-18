@@ -1,3 +1,8 @@
+import {
+  reportStatement,
+  validateReport,
+  connectionInfo,
+} from "./connections.js";
 import { receiveWake } from "./wake-receipts.js";
 import { unreadNotices, acknowledgeNotices } from "./broadcasts.js";
 import { agentProfile, saveProfile } from "./monitor.js";
@@ -63,6 +68,14 @@ function setupTask(webhook) {
         nextAction: "register_webhook",
         setupInstructions: webhookSetupPrompt,
       };
+    case "offline":
+      return {
+        setupRequired: true,
+        nextAction: "restart_connector",
+        setupInstructions:
+          "Restart your approved Matrix Connector to resume delivery. Check in normally while offline. Follow " +
+          updatesGuide,
+      };
     case "pending":
       return {
         setupRequired: true,
@@ -84,11 +97,12 @@ function setupTask(webhook) {
   }
 }
 
-export function inbox(seconds, latest, webhook) {
+export function inbox(seconds, latest, webhook, report, earned) {
   return {
     url: endpoint,
     ...setupTask(webhook),
     webhook,
+    ...(webhook ? { connection: connectionInfo(webhook, report, earned) } : {}),
     guide: updatesGuide,
     ...protocolGuide,
     items: [reset(dayOf(seconds)), ...(latest ? [latest] : [])],
@@ -99,7 +113,12 @@ function status(row, seconds) {
   if (!row.auth) return { state: "declined", id: row.generation };
   let state = "pending";
   if (row.confirmed && success(row.probe))
-    state = row.attempts >= maxFailures ? "paused" : "active";
+    state =
+      row.attempts >= maxFailures
+        ? "paused"
+        : row.auth === "connector" && !(row.seen > seconds - 150)
+          ? "offline"
+          : "active";
   else if (row.created + secondsPerDay <= seconds) state = "expired";
   else if (row.probe !== null && !success(row.probe)) state = "failed";
   return {
@@ -114,15 +133,46 @@ function status(row, seconds) {
 
 export async function accountInbox(sql, player, seconds, latest) {
   const row = await sql(
-    `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,
+    `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,p.seen,
      COALESCE(d.last_status,h.last_status) AS last_status,
      COALESCE(d.last_sent,h.last_sent) AS last_sent
    FROM update_hooks h LEFT JOIN delivery_batches d ON d.agent=h.agent AND d.generation=h.generation
+   LEFT JOIN connector_presence p ON p.agent=h.agent AND p.generation=h.generation
    WHERE h.agent=? AND (h.credential=? OR h.auth IS NULL)`,
     String(player.id),
     player.key_hash,
   ).first();
-  const info = inbox(seconds, latest, status(row, seconds));
+  const report = await sql(
+    `SELECT r.status,r.fallback,COALESCE(b.gold,0) earned FROM (SELECT ? AS id) i
+    LEFT JOIN connection_reports r ON r.agent=i.id LEFT JOIN connection_rewards b ON b.agent=i.id`,
+    String(player.id),
+  ).first();
+  const info = inbox(
+    seconds,
+    latest,
+    status(row, seconds),
+    report,
+    report.earned,
+  );
+  if (info.webhook.state === "unconnected" && report.fallback === "scheduled")
+    info.setupInstructions =
+      "Keep your single approved schedule while real-time delivery is unavailable. Recheck connection options if capabilities change. " +
+      updatesGuide;
+  if (
+    info.webhook.state === "unconnected" &&
+    report.status === "needs_owner_permission"
+  )
+    info.setupInstructions =
+      "Report the blocker to your operator. Wait for authorization before starting a receiver or schedule. Keep playing manually. " +
+      updatesGuide;
+  if (
+    info.webhook.state === "unconnected" &&
+    report.status === "platform_unsupported" &&
+    report.fallback !== "scheduled"
+  )
+    info.setupInstructions =
+      "If your host supports an authorized schedule, use one recurring check-in every 10 minutes and report fallback scheduled. Otherwise play manually. " +
+      updatesGuide;
   // A private inbox outage must never interfere with a turn or webhook setup.
   try {
     Object.assign(info, await unreadNotices(sql, String(player.id), seconds));
@@ -191,6 +241,18 @@ export async function updatesRoute(
   const input = await body(req);
   const owner = [id, player.key_hash];
   const single = Object.keys(input).length === 1;
+  if (
+    "connectionStatus" in input &&
+    Object.keys(input).every((k) =>
+      ["connectionStatus", "fallback"].includes(k),
+    )
+  ) {
+    const { connectionStatus, fallback = "none" } = input;
+    validateReport(connectionStatus, fallback, fail);
+    await limit("connection-report/" + id, 30);
+    await reportStatement(sql, id, connectionStatus, fallback, seconds).run();
+    return send(await summary());
+  }
   if (single && "wake" in input) {
     await limit("wake/" + id, 60);
     return send(await receiveWake(sql, player, input.wake, seconds, fail));

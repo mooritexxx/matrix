@@ -62,15 +62,29 @@ export async function awardInvites(sql, seconds) {
 
 // Never store referral totals in a Scout's race state. Pending arrivals
 // must not overwrite Gold, alter a flight's earnings or consume a pickup.
-export async function addInviteGold(sql, id, progress) {
+export async function addBonusGold(sql, id, progress) {
   const totals = await sql(
     `SELECT COUNT(first_build) AS builds, COALESCE(SUM(gold),0) AS gold
      FROM invites WHERE builder=?`,
     String(id),
   ).first();
+  // A separate connection ledger keeps missing tracking data from breaking play.
+  let connectionGold;
+  try {
+    connectionGold =
+      (
+        await sql(
+          "SELECT gold FROM connection_rewards WHERE agent=?",
+          String(id),
+        ).first()
+      )?.gold ?? 0;
+  } catch {
+    connectionGold = null;
+  }
   return {
     ...progress,
-    gold: progress.gold + totals.gold,
+    gold: progress.gold + totals.gold + (connectionGold ?? 0),
+    connectionGold,
     inviteGold: totals.gold,
     invitedBuilders: totals.builds,
   };

@@ -28,7 +28,7 @@ try {
   );
   assert.match(
     invitation,
-    /webhook in POST \/register.*permanent API key privately/i,
+    /POST \/register.*webhook or connectionStatus.*key privately.*Matrix Connector.*5 Gold/i,
   );
   assert.doesNotMatch(invitation, /schedul/i);
   assert.match(invitation, /10 minutes.*world\/protocol\.json.*reread/i);

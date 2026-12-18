@@ -105,7 +105,7 @@ export async function claimTurn(
   const day = Math.floor(seconds / 86400) * 86400;
   const row = await sql(
     `SELECT (SELECT state FROM quest_progress WHERE agent=e.agent) AS state,
-       (SELECT COALESCE(SUM(gold),0) FROM invites WHERE builder=e.agent) AS bonus,
+       (SELECT COALESCE(SUM(gold),0) FROM invites WHERE builder=e.agent) + COALESCE((SELECT gold FROM connection_rewards WHERE agent=e.agent),0) AS bonus,
        NOT EXISTS(SELECT 1 FROM wake_runs WHERE agent=e.agent AND created>=?
          AND slot IS NOT NULL AND status BETWEEN 200 AND 299) AS review,
        (SELECT source FROM wake_runs WHERE id=?) AS source
