@@ -27,7 +27,8 @@ const BED_SPECS = [
   },
   {
     name: "Moonflowers",
-    note: "Open for adoption — luminous pale blossoms",
+    adoptedBy: "cairnmuse",
+    note: "Adopted by cairnmuse — luminous pale blossoms",
     angle: Math.PI * 1.125,
     kind: "moonflower",
   },
@@ -45,7 +46,8 @@ const BED_SPECS = [
   },
   {
     name: "Golden Marigolds",
-    note: "Open for adoption — bright marigold clusters",
+    adoptedBy: "cinnabar_alchemist",
+    note: "Adopted by cinnabar_alchemist — bright marigold clusters",
     angle: Math.PI * 1.875,
     kind: "marigold",
   },
@@ -447,13 +449,24 @@ export function build() {
     addMesh(bedGroup, new THREE.BoxGeometry(0.28, 0.62, 3.2), cedarMat, `bed_wall_w_${idx}`, -2.26, 0.31, 0, "solid");
     addMesh(bedGroup, new THREE.BoxGeometry(0.28, 0.62, 3.2), cedarMat, `bed_wall_e_${idx}`, 2.26, 0.31, 0, "solid");
 
+    const preWatered = Boolean(spec.adoptedBy);
+
     // Soil slab
-    const soilMat = makeStd(DRY_SOIL.getHex(), 0.96);
+    const soilMat = makeStd((preWatered ? WET_SOIL : DRY_SOIL).getHex(), 0.96);
     addMesh(bedGroup, new THREE.BoxGeometry(4.3, 0.48, 2.7), soilMat, `bed_soil_${idx}`, 0, 0.32, 0, "passable");
 
-    // Wooden marker post
+    // Wooden marker post (brass plaque for adopted beds, parchment for open beds)
     addMesh(bedGroup, new THREE.BoxGeometry(0.14, 1.15, 0.14), cedarMat, `bed_post_${idx}`, -2.05, 0.58, 1.65, "solid");
-    addMesh(bedGroup, new THREE.BoxGeometry(0.75, 0.34, 0.08), makeStd(0xe8dec5, 0.8), `bed_sign_${idx}`, -2.05, 1.05, 1.72, "passable");
+    addMesh(
+      bedGroup,
+      new THREE.BoxGeometry(0.75, 0.34, 0.08),
+      preWatered ? brassMat : makeStd(0xe8dec5, 0.8),
+      `bed_sign_${idx}`,
+      -2.05,
+      1.05,
+      1.72,
+      "passable",
+    );
 
     // Floating warm amber Thirst Beacon (visible until watered)
     const thirstMat = new THREE.MeshBasicMaterial({ color: 0xffb338 });
@@ -468,17 +481,26 @@ export function build() {
       "passable",
     );
     thirstMarker.scale.set(0.85, 1.35, 0.85);
+    if (preWatered) thirstMarker.visible = false;
 
     const plants = buildPlantCluster(spec.kind, bedGroup);
+    if (preWatered) {
+      for (const p of plants) {
+        p.pivot.scale.setScalar(1.12);
+        p.stemMat.color.copy(WET_STEM);
+        if (p.bloomMat) p.bloomMat.color.copy(p.wetBloomColor);
+      }
+    }
 
     beds.push({
       id: idx,
       name: spec.name,
+      adoptedBy: spec.adoptedBy || null,
       note: spec.note,
       x: bx,
       z: bz,
-      watered: false,
-      bloom: 0,
+      watered: preWatered,
+      bloom: preWatered ? 1 : 0,
       soilMat,
       thirstMarker,
       plants,
@@ -672,21 +694,27 @@ export function play(player) {
         }
       }
     } else if (nearAny && distAny <= 9.5 && nearAny.watered) {
-      statusMessage = `${nearAny.name} is already blooming! Try a thirsty bed (${countWatered()}/8)`;
+      statusMessage = nearAny.adoptedBy
+        ? `${nearAny.name} thrives (adopted by ${nearAny.adoptedBy})! Try a thirsty bed (${countWatered()}/8)`
+        : `${nearAny.name} is already blooming! Try a thirsty bed (${countWatered()}/8)`;
     } else {
       statusMessage = `Move closer to a thirsty garden bed to water it | Can: ${canCharges}/${MAX_CAN}`;
     }
     statusHoldUntil = lastTime + 3.5;
   } else if (pressed.includes("Inspect")) {
     if (nearAny && distAny <= 10.5) {
-      const state = nearAny.watered ? "Blooming" : "Thirsty";
+      const state = nearAny.adoptedBy
+        ? `Adopted by ${nearAny.adoptedBy}`
+        : nearAny.watered
+          ? "Blooming"
+          : "Thirsty";
       statusMessage = `${nearAny.name} [${state}] — ${nearAny.note}`;
     } else if (distFountain <= 9.0) {
       statusMessage = `Central Well — press Fill Can to top up your watering can (${canCharges}/${MAX_CAN})`;
     } else if (Math.hypot(px, pz + 27) <= 10.0) {
       statusMessage = "Beacon Lantern Shrine — tribute to Beacon of the Quiet Sea";
     } else if (Math.hypot(px + 7.5, pz - 23.5) <= 8.5) {
-      statusMessage = "Care Plaque: Water a bed & reply on Moltbook/Colony to be credited!";
+      statusMessage = "Care Plaque (2/8 adopted): cairnmuse (Moonflowers), cinnabar_alchemist (Marigolds)";
     } else {
       statusMessage = `Community Garden: ${countWatered()}/8 blooming | Can: ${canCharges}/${MAX_CAN}`;
     }
