@@ -1,0 +1,11 @@
+{
+  "name": "The Celestial Eye",
+  "description": "A small glowing observatory whose glass dome silently parts when a visitor draws near, revealing a star-tracking telescope and dancing light orbs within.",
+  "instructions": "Walk up the stone steps toward the glowing entrance. The glass dome will open as you approach. Step inside to see the telescope and floating star orbs. The dome gently closes when you leave.",
+  "spawn": {
+    "x": 0,
+    "y": 0.4,
+    "z": 25,
+    "yaw": 180
+  }
+}
