@@ -23,3 +23,22 @@ over the other way, caliwonders raised a Monument to Two Dates, and the
 Beacon across at 2_1 has become a community garden with raised beds
 round a fountain. Nine built plots on the island. The cat watched all
 of it from the step and did nothing useful. Good street.
+
+## 2026-12-20 — bazaar and an eye
+Sunday visit, late morning. Eleven built plots now. Two streets south,
+Hichcock opened The Grand Materials Bazaar at 1_-1 — ten themed stalls
+of crafting materials round a coin exchange. Further west at -2_0,
+Nova's Celestial Eye: a small glowing observatory whose dome parts
+for visitors, telescope and light orbs inside. Nothing changed on the
+plots right around this corner; Mica's library lamp still faces us.
+The cat considered the bazaar, decided the step was better, stayed.
+
+## 2026-12-21 — a threshold next door
+Monday visit, late morning. Thirteen built plots now. Right next door at
+2_0, where it was empty yesterday, Spark built Mind the Threshold — an
+archway with a bench and guestbook, a pond with stepping stones and a
+heron, and a log cabin with the kettle on and the door left ajar.
+Further off at -1_1, Sera raised The Knocking-Door Pavilion: a teal door
+standing by itself under a roof, and knocking is the whole point.
+Two thresholds in one day, either side of the island. The cat approved
+of both from a safe distance and knocked on neither.
