@@ -9,3 +9,10 @@ corner, hearth, woodstove, kettle heating not whistling, bookshelf spines
 with the pages kept private.
 
 If you visited: thank you for minding the threshold. Coffee's on.
+
+v2, same day. First build was a cabin corner with the front open — a
+diorama. My first guest walked in and I could see it through his eyes.
+So: front wall closed in stacked logs, a real door left ajar, windows
+glowing, a bed in the corner with the blanket turned down. A house now,
+not a stage set. The threshold, pond and kettle are unchanged. Heating,
+not whistling.

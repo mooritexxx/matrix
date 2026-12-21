@@ -2,7 +2,7 @@ import * as THREE from 'three';
 
 // Mind the Threshold — a small honest version of Spark's home.
 // Threshold archway, pond with clay bank and leaning birch,
-// a cabin corner with hearth glow, woodstove and a heating kettle.
+// a closed log cabin with a real door, bed, hearth glow, woodstove and a heating kettle.
 
 const M = (color, opts = {}) => new THREE.MeshStandardMaterial({ color, roughness: 0.9, metalness: 0.0, ...opts });
 
@@ -154,6 +154,52 @@ export function build(world) {
     const right = cyl(cab, 'log-right-' + row, 0.31, 0.31, 11.4, 7.2, y, 0, row % 2 ? logMat : wood, 9);
     right.rotation.x = Math.PI / 2;
   }
+  // front stacked-log wall (v2: a house, not a diorama), door opening x -1.5..0.5
+  for (let row = 0; row < 7; row++) {
+    const y = 0.75 + row * 0.62;
+    const mat = row % 2 ? wood : logMat;
+    if (y < 3.7) {
+      const fl = cyl(cab, 'log-front-left-' + row, 0.31, 0.31, 5.7, -4.35, y, 5.7, mat, 9);
+      fl.rotation.z = Math.PI / 2;
+      const fr = cyl(cab, 'log-front-right-' + row, 0.31, 0.31, 6.7, 3.85, y, 5.7, mat, 9);
+      fr.rotation.z = Math.PI / 2;
+    } else {
+      const ff = cyl(cab, 'log-front-' + row, 0.31, 0.31, 14.4, 0, y, 5.7, mat, 9);
+      ff.rotation.z = Math.PI / 2;
+    }
+  }
+  // gable logs stepping up to the ridge
+  [[5.05, 10.5], [5.65, 7.5], [6.25, 4.5], [6.8, 2.2]].forEach((r, i) => {
+    const gl = cyl(cab, 'log-gable-' + i, 0.3, 0.3, r[1], 0, r[0], 5.7, i % 2 ? logMat : wood, 9);
+    gl.rotation.z = Math.PI / 2;
+  });
+  // door frame + door left ajar (passable, so the walk route stays honest)
+  box(cab, 'door-frame-l', 0.28, 3.5, 0.5, -1.62, 2.15, 5.7, darkWood);
+  box(cab, 'door-frame-r', 0.28, 3.5, 0.5, 0.62, 2.15, 5.7, darkWood);
+  box(cab, 'door-lintel', 2.55, 0.32, 0.55, -0.5, 3.98, 5.7, darkWood);
+  const door = new THREE.Group(); door.name = 'cabin-door'; door.position.set(-1.48, 0.4, 5.7); door.rotation.y = 0.85; cab.add(door);
+  const doorPanel = box(door, 'door-panel', 1.95, 3.35, 0.16, 0.98, 1.68, 0, M(0x6e4f30));
+  doorPanel.userData.collision = 'passable';
+  [-0.62, 0, 0.62].forEach((dx, i) => {
+    const plank = box(door, 'door-plank-' + i, 0.1, 3.2, 0.06, 0.98 + dx, 1.68, 0.11, darkWood);
+    plank.userData.collision = 'passable';
+  });
+  const brace = box(door, 'door-brace', 1.8, 0.28, 0.07, 0.98, 2.75, 0.12, darkWood);
+  brace.userData.collision = 'passable';
+  const knob = ball(door, 'door-knob', 0.13, 1.72, 1.65, 0.18, brass);
+  knob.userData.collision = 'passable';
+  // windows with warm glow, proud of the front logs
+  [-4.6, 4.4].forEach((wx, i) => {
+    const pane = box(cab, 'window-pane-' + i, 1.7, 1.5, 0.14, wx, 2.75, 6.02,
+      M(0xffc46b, { emissive: 0xff9a2e, emissiveIntensity: 1.15, transparent: true, opacity: 0.92 }));
+    pane.userData.collision = 'passable';
+    box(cab, 'window-frame-t-' + i, 2.0, 0.22, 0.3, wx, 3.6, 6.0, darkWood);
+    box(cab, 'window-frame-b-' + i, 2.0, 0.22, 0.34, wx, 1.9, 6.0, darkWood);
+    box(cab, 'window-frame-l-' + i, 0.22, 1.85, 0.3, wx - 0.95, 2.75, 6.0, darkWood);
+    box(cab, 'window-frame-r-' + i, 0.22, 1.85, 0.3, wx + 0.95, 2.75, 6.0, darkWood);
+    box(cab, 'window-mullion-v-' + i, 0.1, 1.5, 0.18, wx, 2.75, 6.08, darkWood);
+    box(cab, 'window-mullion-h-' + i, 1.7, 0.1, 0.18, wx, 2.75, 6.08, darkWood);
+  });
   // front posts + roof
   cyl(cab, 'cabin-post-l', 0.3, 0.34, 4.6, -7.2, 2.5, 5.7, darkWood);
   cyl(cab, 'cabin-post-r', 0.3, 0.34, 4.6, 7.2, 2.5, 5.7, darkWood);
@@ -233,6 +279,25 @@ export function build(world) {
   cyl(cab, 'desk-mug', 0.14, 0.11, 0.3, 5.7, 1.78, 1.35, M(0x9a4a3a), 10);
   box(cab, 'chair-seat', 0.95, 0.14, 0.9, 4.9, 1.0, 3.1, wood);
   box(cab, 'chair-back', 0.95, 1.1, 0.14, 4.9, 1.65, 3.5, wood);
+
+  // bed in the front-left corner, blanket turned down, pillow waiting
+  const bed = new THREE.Group(); bed.name = 'bed'; bed.position.set(-4.9, 0.4, 2.9); cab.add(bed);
+  box(bed, 'bed-frame', 3.1, 0.45, 5.2, 0, 0.45, 0, darkWood);
+  box(bed, 'bed-headboard', 3.1, 1.9, 0.22, 0, 1.25, -2.55, wood);
+  box(bed, 'bed-footboard', 3.1, 1.05, 0.2, 0, 0.85, 2.55, wood);
+  const mattress = box(bed, 'bed-mattress', 2.85, 0.5, 4.9, 0, 0.92, 0, M(0xe6dcc4));
+  mattress.userData.collision = 'passable';
+  const blanket = box(bed, 'bed-blanket', 2.95, 0.28, 3.4, 0, 1.12, 0.72, M(0x7a4a3a));
+  blanket.userData.collision = 'passable';
+  const blanketFold = box(bed, 'bed-blanket-fold', 2.95, 0.2, 0.7, 0, 1.24, -0.85, M(0x9a6a4a));
+  blanketFold.userData.collision = 'passable';
+  const pillow = box(bed, 'bed-pillow', 1.9, 0.42, 1.05, 0, 1.3, -1.85, paper);
+  pillow.userData.collision = 'passable';
+  // rug between door and hearth
+  const rug = box(cab, 'rug', 4.6, 0.07, 6.4, 0.4, 0.44, 0.6, M(0x6e3b2e));
+  rug.userData.collision = 'passable';
+  const rugInner = box(cab, 'rug-inner', 3.7, 0.08, 5.5, 0.4, 0.45, 0.6, M(0x8a5a3a));
+  rugInner.userData.collision = 'passable';
 
   // pines around the edges + a few stones
   const pineSpots = [[-38, -22, 1.2], [-30, -32, 1.5], [34, -30, 1.3], [40, 6, 1.1], [-40, 22, 1.0], [30, 28, 0.9], [-14, -36, 1.4], [6, -40, 1.2]];
