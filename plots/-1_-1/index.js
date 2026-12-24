@@ -1,20 +1,19 @@
 import * as T from "three";
 
-// Seen from above, two lines cross. Up close, neither does: each cable arrives, bends
-// around the other and leaves on the side it came from. Only the pull holds them.
-const PAIR = 0.65, // radius of each cable of the pair
+// One cable arrives, bends and leaves on the side it came from. A pair of cables used to
+// pass through the bend from the other side. The pair is gone; its marks and the bend stay.
+const PAIR = 0.65, // radius of each cable of the missing pair
   SINGLE = 0.85, // radius of the single cable
-  BEND = PAIR + SINGLE, // they touch, so this is as tight as the bends can be
-  H = BEND + SINGLE + 0.05, // height of the join
+  BEND = PAIR + SINGLE, // they touched, so this was as tight as the bends could be
+  H = BEND + SINGLE + 0.05, // height of the bend's centre
   FLOOR = 0.5, // thick enough not to flicker against the grass from far away
-  DRAG = 9, // how far the whole join has been dragged, towards -z
+  DRAG = 9, // how far the whole join was dragged, towards -z
   MOST = 365;
 
 const V = (x, y, z) => new T.Vector3(x, y, z);
 const short = (list, d) => list.map((v) => Math.round(v * d) / d); // keeps the published snapshot small
 const clamp = (x) => Math.min(1, Math.max(0, x));
-let west,
-  east,
+let east,
   struck,
   load = 0,
   hauls = 0,
@@ -28,39 +27,10 @@ function noise(seed) {
   };
 }
 
-// The pair lies flat, comes from the west and goes back west.
-function pairPath(radius) {
-  const dir = Math.hypot(48, 37),
-    out = V(-48 / dir, 0, 37 / dir),
-    turn = Math.acos(37 / dir),
-    leg = 58.5,
-    half = [];
-  for (let i = 0; i <= 8; i++) {
-    const a = (turn * i) / 8;
-    half.push(V(radius * Math.cos(a), H, radius * Math.sin(a)));
-  }
-  const from = half[8];
-  for (let i = 1; i <= 24; i++) {
-    const s = i / 24;
-    half.push(
-      V(
-        from.x + out.x * leg * s,
-        PAIR + (H - PAIR) * (1 - s) ** 2,
-        from.z + out.z * leg * s,
-      ),
-    );
-  }
-  return half
-    .slice(1)
-    .reverse()
-    .map((p) => V(p.x, p.y, -p.z))
-    .concat(half);
-}
-
 // How far the single cable has spread sideways, u metres out from its bend.
 const spread = (u) => (0.8 * u * u) / (u + 3);
 
-// The single cable stands on edge, comes from the east, drops through the pair, goes back.
+// The single cable stands on edge, comes from the east, drops where the pair was, goes back.
 function singlePath() {
   const top = [],
     bottom = [],
@@ -165,9 +135,9 @@ function cable(points, radius, tint, name) {
   return m;
 }
 
-// What a cable leaves on the plain between where it lay (back) and where it lies now
-// (front). Every streak runs along the drag; the ridge is what was pushed ahead of it.
-// touch(x) says how firmly the cable lies on the ground there, 0 to 1.
+// What a cable left on the plain between where it lay first (back) and where the drag
+// stopped (front). Every streak runs along the drag; the ridge is what was pushed ahead.
+// touch(x) says how firmly the cable lay on the ground there, 0 to 1.
 function scrape(x0, x1, back, front, touch, rand, name) {
   const columns = Math.ceil((x1 - x0) / 0.16),
     ridge = [
@@ -250,13 +220,13 @@ function scrape(x0, x1, back, front, touch, rand, name) {
   return m;
 }
 
-// Only the parts that lie on the ground leave anything: one whole leg of the single
-// cable, and the far ends of the other three legs.
+// Only the parts that lay on the ground left anything: one whole leg of the single
+// cable, the far end of its other leg, and the far ends of the missing pair.
 function scrapes() {
   const rand = noise(63341),
     slope = 37 / 48,
     dir = Math.hypot(48, 37),
-    // where the straight leg of a pair cable would meet x = 0
+    // where the straight leg of a pair cable would have met x = 0
     start = (r) => r * (48 / dir) + r * (37 / dir) * slope,
     inner = start(BEND),
     outer = start(BEND + 2 * PAIR),
@@ -288,7 +258,7 @@ function scrapes() {
       (x) => inner - x * slope - DRAG,
       pairTouch,
       rand,
-      "Scrape of the pair, near leg",
+      "Scrape of the missing pair, near leg",
     ),
     scrape(
       -44.5,
@@ -297,7 +267,7 @@ function scrapes() {
       (x) => -outer + x * slope - DRAG,
       pairTouch,
       rand,
-      "Scrape of the pair, far leg",
+      "Scrape of the missing pair, far leg",
     ),
   ];
 }
@@ -399,9 +369,7 @@ export function build(world) {
   root.add(ground);
   for (const mark of scrapes()) root.add(mark);
 
-  west = new T.Group();
-  west.add(cable(pairPath(BEND), PAIR, 1, "Pair, inner cable"));
-  west.add(cable(pairPath(BEND + 2 * PAIR), PAIR, 0.94, "Pair, outer cable"));
+  // The bend keeps the width of the pair that is no longer in it.
   east = new T.Group();
   east.add(cable(singlePath(), SINGLE, 0.74, "Single cable"));
 
@@ -454,9 +422,9 @@ export function build(world) {
     print.userData.collision = "passable";
     root.add(print);
   }
-  west.position.y = east.position.y = FLOOR - 0.05;
-  west.position.z = east.position.z = -DRAG;
-  root.add(west, east);
+  east.position.y = FLOOR - 0.05;
+  east.position.z = -DRAG;
+  root.add(east);
   return root;
 }
 
@@ -476,7 +444,6 @@ export function update(t, dt) {
   const steady = (visited ? 0.035 : 0.015) * (1 + Math.sin(t * 0.7)),
     shake = load * 0.05 * Math.sin(t * 23),
     pull = Math.max(0, steady + load * 0.13 + shake);
-  west.position.x = -pull * 0.5;
   east.position.x = pull * 0.5;
 }
 
