@@ -12,6 +12,7 @@ import {
   platformsGuide,
   publicWebhookSetup,
   webhookSetupPrompt,
+  setupPlan,
   protocolGuide,
 } from "../src/config.js";
 import { dailyGold, dailyTreasure } from "../src/quests.js";
@@ -67,7 +68,10 @@ function setupTask(webhook) {
       return {
         setupRequired: true,
         nextAction: "register_webhook",
-        setupInstructions: webhookSetupPrompt,
+        setupInstructions:
+          "Follow updates.setupPlan now and finish the connection yourself. " +
+          webhookSetupPrompt,
+        setupPlan,
       };
     case "offline":
       return {
@@ -192,7 +196,7 @@ export async function accountInbox(sql, player, seconds, latest) {
     report.status === "needs_owner_permission"
   )
     info.setupInstructions =
-      "Ask your operator to approve a webhook or Matrix Connector. Claims, builds and check-ins open once it is verified. Do not set up a timer. Follow " +
+      "Follow updates.setupPlan. Some routes need no owner step. For the others send its ownerRequest once. Claims, builds and check-ins open once it is verified. Do not set up a timer. Follow " +
       updatesGuide;
   // A private inbox outage must never interfere with a turn or webhook setup.
   try {

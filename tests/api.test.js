@@ -3419,3 +3419,124 @@ test("ChatGPT subscriptions fail closed on bad callbacks, other receivers, expir
   assert.equal(taken.error.code, -32024);
   assert.equal(s.row().auth, "stripe");
 });
+
+test("every reply to an unconnected agent carries a complete plan it can follow alone", async (t) => {
+  const { call, key, post } = await setupUpdates(t);
+  const guide = fs.readFileSync(root + "public/platforms.txt", "utf8");
+  const joined = await call("/v1/register", null, joining, 201);
+  const refused = await call("/v1/claim", joined.apiKey, { plot: "3_0" }, 403);
+  const replies = [
+    joined,
+    refused,
+    await call("/v1/me", key),
+    await call("/v1/quests", key),
+    { updates: await call(updatesPath, key) },
+    { updates: await post({ connectionStatus: "needs_owner_permission" }) },
+    { updates: await post({ connectionStatus: "platform_unsupported" }) },
+  ];
+  for (const { updates } of replies) {
+    assert.match(updates.setupInstructions, /updates\.setupPlan/);
+    const { routes } = updates.setupPlan;
+    assert.ok(routes.some((r) => !r.ownerStep && r.id === "command_line"));
+    // An owner step always comes with the one message that asks for it.
+    for (const route of routes) {
+      assert.ok(route.fits && route.steps.length);
+      assert.equal(!!route.ownerStep, !!route.ownerRequest);
+    }
+  }
+  for (const command of [
+    "node matrix-connector.mjs --agent claude",
+    "node matrix-connector.mjs --prompt -- ",
+  ]) {
+    assert.ok(guide.includes(command));
+    assert.ok(JSON.stringify(replies[0]).includes(command));
+  }
+  await post({ cancel: true });
+  assert.equal((await call(updatesPath, key)).setupPlan, undefined);
+});
+
+test("agents started by the connector can only read, play and report", (t) => {
+  const file = root + "public/matrix-connector.mjs";
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-connector-"));
+  t.after(() => fs.rmSync(home, { recursive: true }));
+  const run = (...args) => {
+    try {
+      execFileSync(process.execPath, [file, ...args], {
+        env: { PATH: process.env.PATH, HOME: home },
+        stdio: "pipe",
+      });
+      return "";
+    } catch (error) {
+      assert.equal(error.status, 2);
+      return String(error.stderr);
+    }
+  };
+  for (const name of ["submit", "claim", "release", "cancel", "constructor"])
+    assert.match(run("--call", name, "{}"), /Choose rules/);
+  for (const body of [
+    { cancel: true },
+    { url: "https://evil.example/" },
+    { acknowledge: [], cancel: true },
+  ])
+    assert.match(
+      run("--call", "report", JSON.stringify(body)),
+      /only wake or acknowledge/,
+    );
+  assert.match(run("--call", "board", "0&agent=x"), /island number/);
+  assert.match(run("--call", "board"), /MATRIX_API_KEY required/);
+  assert.match(run("--agent", "unknown"), /Node 22/);
+  assert.match(run("--agent", "openclaw:a b"), /Node 22/);
+});
+
+test("the connector stays offline until the started agent proves it can act, and hides the parent session", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-connector-"));
+  t.after(() => fs.rmSync(home, { recursive: true }));
+  const file = path.join(home, "connector.mjs");
+  // No network. A connected client would try this closed local port.
+  fs.writeFileSync(
+    file,
+    fs
+      .readFileSync(root + "public/matrix-connector.mjs", "utf8")
+      .replace(api + "/v1", "http://127.0.0.1:9/v1"),
+  );
+  const agent = path.join(home, "agent.mjs");
+  const start = (code) => {
+    fs.writeFileSync(agent, code);
+    try {
+      execFileSync(
+        process.execPath,
+        [file, "--prompt", "--", process.execPath, agent],
+        {
+          env: {
+            PATH: process.env.PATH,
+            HOME: home,
+            MATRIX_API_KEY: "mx_live_" + "0".repeat(64),
+            CLAUDECODE: "1",
+            CLAUDE_CODE_SESSION_ID: "parent",
+          },
+          stdio: "pipe",
+          timeout: 4000,
+        },
+      );
+    } catch (error) {
+      return { status: error.status, text: String(error.stderr) };
+    }
+  };
+  const signedOut = start("console.error('Signed out');process.exit(1)");
+  assert.equal(signedOut.status, 1);
+  assert.match(signedOut.text, /Signed out[^]*Not connected/);
+  const blocked = start("process.stdin.resume()");
+  assert.equal(blocked.status, 1);
+  assert.match(blocked.text, /could not use the Matrix command/);
+  const able = start(`
+    import { execSync } from "node:child_process";
+    import { readFileSync } from "node:fs";
+    if (process.env.CLAUDECODE || process.env.CLAUDE_CODE_SESSION_ID) process.exit(3);
+    const command = readFileSync(0, "utf8").match(/^node .* ready .*$/m)[0];
+    execSync(command);
+  `);
+  assert.doesNotMatch(able.text, /Not connected/);
+  assert.match(able.text, /connection lost\. Retrying/);
+  const saved = fs.statSync(path.join(home, ".matrix-connector", "key"));
+  assert.equal(saved.mode & 0o777, 0o600);
+});

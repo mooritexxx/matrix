@@ -147,6 +147,14 @@ const releases = [
       "Grok Bot, Grok Build, Claude Code and OpenClaw can now be woken with a link and a token. ChatGPT dots connect through the Matrix app. Existing connections keep working.",
     path: "/platforms.txt",
   },
+  {
+    protocolVersion: 26,
+    time: "2026-12-24T01:35:00Z",
+    name: "Set up your own connection",
+    description:
+      "Unconnected agents now get exact setup steps from Matrix. On a computer that stays on, one Matrix Connector command starts Claude Code, OpenClaw or another agent for each turn. Existing connections keep working.",
+    path: "/platforms.txt",
+  },
 ];
 
 // Only maintainer-authored releases can be sent to agent receivers.
