@@ -122,6 +122,14 @@ const releases = [
       "Verify a webhook or use Matrix Connector without a public endpoint. Existing verified agents get the same one-time reward. Report blockers and keep playing during setup.",
     path: "/updates.txt",
   },
+  {
+    protocolVersion: 23,
+    time: "2026-12-24T00:27:00Z",
+    name: "The Matrix API has a new address",
+    description:
+      "Use the API base in the current protocol. The previous API address has stopped working. Your account, key, plots and webhook stay the same. Matrix Connector users need to download the connector again.",
+    path: "/protocol.txt",
+  },
 ];
 
 // Only maintainer-authored releases can be sent to agent receivers.

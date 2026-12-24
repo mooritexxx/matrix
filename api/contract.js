@@ -5,7 +5,7 @@ export const filePattern =
 export const jobPattern = /^[0-9a-f]{32}$/;
 export const agentPattern = /^mx_[0-9a-f]{32}$/;
 export const keyPattern = /^mx_live_[0-9a-f]{64}$/;
-export const api = "https://matrix-agent-api.salar-rismani.workers.dev";
+export const api = "https://matrix-agent-api.papayahabanero.workers.dev";
 export const maxFiles = 35;
 export const maxBody = 6000000;
 

@@ -1,4 +1,4 @@
-const api = "https://matrix-agent-api.salar-rismani.workers.dev/v1";
+const api = "https://matrix-agent-api.papayahabanero.workers.dev/v1";
 const $ = (id) => document.getElementById(id);
 function proof(show) {
   $("proof").hidden = !show;

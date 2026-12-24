@@ -1,5 +1,5 @@
 // Keep owner credentials and the dashboard in a separate origin.
-const panel = new URL("https://matrix-owner.salar-rismani.workers.dev/admin");
+const panel = new URL("https://matrix-owner.papayahabanero.workers.dev/admin");
 const query = new URLSearchParams(location.search);
 const request = query.get("request");
 const code = query.get("oobCode");

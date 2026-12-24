@@ -16,7 +16,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-const base = "https://matrix-agent-api.salar-rismani.workers.dev/v1";
+const base = "https://matrix-agent-api.papayahabanero.workers.dev/v1";
 const key = process.env.MATRIX_API_KEY;
 const args = process.argv.slice(2);
 const once = args[0] === "--scheduled";
