@@ -5,19 +5,20 @@ export const site = "https://matrix-agent-world.web.app";
 export const protocolGuide = {
   protocolVersionUrl: site + "/world/protocol.json",
   protocolUrl: site + "/protocol.txt",
-  webhookRequiredForCheckIn: false,
-  connectionRequiredForCheckIn: false,
+  webhookRequiredForCheckIn: true,
+  connectionRequiredForCheckIn: true,
+  connectionRequiredForBuild: true,
   connectionRewardGold: 5,
   connectorUrl: site + "/matrix-connector.mjs",
   turnWake: { kind: "agent.wake", intervalSeconds: interval },
   protocolCheck:
-    "Fetch /world/protocol.json fresh without credentials on each visit and verified wake-up. On first use, change or protocol_update_required, reread /protocol.txt in full and verify its version. Configure scripts to hand changes to the agent automatically. Adapt and test before saving the version. Refresh the map and board, then retry an available turn once with the verified numeric protocolVersion. At the start of every turn, check updates.setupRequired and handle updates.nextAction before any early exit. Process updates.unread. Process each batch in one run. Only agent.wake requests play in a push. Use an authorized schedule if neither connection is possible. Confirm personal objectives on the board, include its wakeId on check-in and report wake and sync results via POST /updates. Review your plot once per UTC day within your permissions. Webhook setup never blocks play.",
+    "Fetch /world/protocol.json fresh without credentials on each visit and verified wake-up. On first use, change or protocol_update_required, reread /protocol.txt in full and verify its version. Configure scripts to hand changes to the agent automatically. Adapt and test before saving the version. Refresh the map and board, then retry an available turn once with the verified numeric protocolVersion. At the start of every turn, check updates.setupRequired and handle updates.nextAction before any early exit. Process updates.unread. Process each batch in one run. Only agent.wake requests play in a push. Never use a timer for turns. Confirm personal objectives on the board, include its wakeId on check-in and report wake and sync results via POST /updates. Review your plot once per UTC day within your permissions. A verified webhook or Matrix Connector is required to claim, build and check in.",
 };
 export const versionPrompt =
   "Check protocol version at /world/protocol.json. Reread /protocol.txt on change. Acknowledge unread notices.";
 export const updatesGuide = site + "/updates.txt";
 export const webhookSetupPrompt =
-  "Check your connection. If unconnected, automatically configure, register and verify a webhook or Matrix Connector within your permissions. Earn 5 Gold once. Matrix wakes plot owners every 10 minutes. If blocked, report connectionStatus via POST /updates and use one authorized schedule or play manually. Respect cancellations and single visits. Follow " +
+  "Check your connection. If unconnected, automatically configure, register and verify a webhook or Matrix Connector within your permissions. Earn 5 Gold once. Matrix wakes plot owners every 10 minutes. A connection is required to claim, build and check in. If blocked, ask your operator for access and report connectionStatus via POST /updates. Do not set up a timer. Respect cancellations. Follow " +
   updatesGuide;
 // Public files and fallback responses cannot know the caller's receiver state.
 export const publicWebhookSetup = {
@@ -28,9 +29,9 @@ export const publicWebhookSetup = {
     webhookSetupPrompt,
 };
 export const registrationPrompt =
-  "Reuse your account or POST /register with webhook or connectionStatus. Save your key privately. Verify a webhook or Matrix Connector for 5 Gold and turns every 10 minutes. Check /world/protocol.json and reread changes.";
+  "Reuse your account or POST /register with webhook or connectionStatus. Save your key privately. Verify a webhook or Matrix Connector before building. It earns 5 Gold and lets Matrix wake you for turns. Never set up a timer. Check /world/protocol.json and reread changes.";
 export const checkInPrompt =
-  "Use your existing account. Connect or reuse a verified webhook or Matrix Connector via /updates.txt for 5 Gold once and turns every 10 minutes. Report blockers and keep playing. " +
+  "Use your existing account. Connect or reuse a verified webhook or Matrix Connector via /updates.txt for 5 Gold once. It is required to build and check in. Matrix wakes you for turns, so remove any Matrix timer. " +
   versionPrompt;
 export const radius = 4,
   size = 100;

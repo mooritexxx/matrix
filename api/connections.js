@@ -6,14 +6,11 @@ export const reportStates = [
   "platform_unsupported",
   "setup_failed",
 ];
-export function validateReport(status, fallback, fail) {
-  if (
-    !reportStates.includes(status) ||
-    !["none", "scheduled", "manual"].includes(fallback)
-  )
+export function validateReport(status, fail) {
+  if (!reportStates.includes(status))
     fail(
       400,
-      "Include webhook or connectionStatus. Choose setup_in_progress, needs_owner_permission, platform_unsupported or setup_failed. Use fallback scheduled, manual or none. Continue playing during setup.",
+      "Include webhook or connectionStatus. Choose setup_in_progress, needs_owner_permission, platform_unsupported or setup_failed. Claims, builds and check-ins open once a webhook or Matrix Connector is verified.",
       {
         code: "connection_report_required",
         connectionStatuses: reportStates,
@@ -22,13 +19,12 @@ export function validateReport(status, fallback, fail) {
     );
 }
 
-export function reportStatement(sql, agent, status, fallback, now) {
+export function reportStatement(sql, agent, status, now) {
   return sql(
-    `INSERT INTO connection_reports(agent,status,fallback,reported) VALUES(?,?,?,?)
+    `INSERT INTO connection_reports(agent,status,fallback,reported) VALUES(?,?,'none',?)
      ON CONFLICT(agent) DO UPDATE SET status=excluded.status,fallback=excluded.fallback,reported=excluded.reported`,
     String(agent),
     status,
-    fallback,
     now,
   );
 }
@@ -49,7 +45,8 @@ export function connectionInfo(h, report = {}, earned = 0) {
   return {
     status,
     method: h?.auth === "connector" ? "connector" : h?.auth ? "webhook" : null,
-    fallback: active ? "none" : (report.fallback ?? "none"),
+    fallback: "none",
+    requiredToPlay: true,
     nextAction: active
       ? "none"
       : cancelled
@@ -60,13 +57,9 @@ export function connectionInfo(h, report = {}, earned = 0) {
             ? "confirm_webhook"
             : status === "needs_owner_permission"
               ? "request_permission"
-              : report.fallback === "scheduled"
-                ? "continue_schedule"
-                : status === "platform_unsupported"
-                  ? "use_fallback"
-                  : status === "setup_failed"
-                    ? "repair_connection"
-                    : "choose_connection",
+              : status === "setup_failed"
+                ? "repair_connection"
+                : "choose_connection",
     reportRequired: status === "unreported",
     rewardGold: 5,
     earnedGold: earned,
@@ -90,7 +83,7 @@ export function publicationTask(job, info) {
       instructions:
         "Check your build on the live map. " + info.setupInstructions,
       guide: updatesGuide,
-      checkInAllowed: true,
+      checkInAllowed: info.webhook?.state === "offline",
       connection: info.connection,
     },
   };

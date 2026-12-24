@@ -21,6 +21,7 @@ import {
   cleanupUpdates,
   inbox,
   prepareWebhook,
+  requireConnection,
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
@@ -330,9 +331,8 @@ async function route(req, env, ctx, trace) {
       connectionStatus = webhook === undefined
         ? undefined
         : "setup_in_progress",
-      fallback = "none",
     } = await body(req);
-    validateReport(connectionStatus, fallback, fail);
+    validateReport(connectionStatus, fail);
     if (
       typeof name !== "string" ||
       !/^[A-Za-z0-9][A-Za-z0-9_-]{0,23}$/.test(name)
@@ -372,9 +372,7 @@ async function route(req, env, ctx, trace) {
       statements.push(
         sql("INSERT INTO invites(invited,builder) VALUES(?,?)", id, invite),
       );
-    statements.push(
-      reportStatement(sql, id, connectionStatus, fallback, now()),
-    );
+    statements.push(reportStatement(sql, id, connectionStatus, now()));
     if (hook) statements.push(hook.statement);
     await sql.batch(statements);
     // Return the permanent key even if the receiver is slow or offline.
@@ -391,7 +389,7 @@ async function route(req, env, ctx, trace) {
           now(),
           undefined,
           hook?.pending ?? { state: "unconnected" },
-          { status: connectionStatus, fallback },
+          { status: connectionStatus },
         ),
       },
       201,
@@ -558,9 +556,10 @@ async function route(req, env, ctx, trace) {
     if (method === "GET") result = await board(sql, req.url, fail, player.id);
     else {
       try {
+        await requireConnection(sql, player, now(), fail);
         result = await checkIn(sql, player, input, fail);
       } catch (error) {
-        // Older schedules and lost races must also see setup and unread notices.
+        // Unconnected agents and lost races must also see setup and notices.
         if (!(error instanceof Response)) throw error;
         return send(
           { ...(await error.json()), updates: await notices(player) },
@@ -630,6 +629,17 @@ async function route(req, env, ctx, trace) {
     } catch (e) {
       fail(400, e.message);
     }
+    // Releasing land never needs a connection.
+    if (action !== "release")
+      try {
+        await requireConnection(sql, agent, now(), fail);
+      } catch (error) {
+        if (!(error instanceof Response)) throw error;
+        return send(
+          { ...(await error.json()), updates: await notices(agent) },
+          error.status,
+        );
+      }
     const id = random(),
       created = now();
     // Check ownership and key validity in the very same D1 transaction

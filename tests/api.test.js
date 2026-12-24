@@ -15,7 +15,21 @@ const root = fileURLToPath(new URL("../", import.meta.url));
 const source =
   "import * as T from 'three'\nexport function build(){const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());mesh.position.y=1;return mesh}\n";
 
-function setup(t) {
+// A verified link that is not live, so background sweeps never deliver to it.
+function link(db, agent, key) {
+  db.prepare(
+    `INSERT OR REPLACE INTO update_hooks(agent,credential,generation,auth,created,confirmed,probe)
+     VALUES(?,?,?,'connector',0,1,200)`,
+  ).run(
+    String(agent),
+    createHash("sha256").update(key).digest("hex"),
+    crypto.randomUUID(),
+  );
+  // Keep the one-time reward out of unrelated Gold totals.
+  db.prepare("DELETE FROM connection_rewards WHERE agent=?").run(String(agent));
+}
+
+function setup(t, { connected = true } = {}) {
   const db = new DatabaseSync(":memory:");
   db.exec(fs.readFileSync(root + "api/schema.sql", "utf8"));
   t.after(() => db.close());
@@ -67,6 +81,8 @@ function setup(t) {
     const parsed = await res.json();
     assert.equal(res.status, status, p + " " + (parsed?.error ?? ""));
     assert.equal(res.headers.get("Cache-Control"), "no-store");
+    if (connected && p === "/v1/register" && status === 201)
+      link(db, parsed.id, parsed.apiKey);
     return parsed;
   };
   return { db, call, token, env, pending };
@@ -847,7 +863,7 @@ test("quest turns authenticate, validate the world and grant each reward exactly
 });
 
 test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) => {
-  const { call, token } = setup(t);
+  const { call, db, token } = setup(t);
   const key = "mx_quest_" + "a".repeat(64),
     second = "mx_quest_" + "b".repeat(64);
   const hash = async (k) =>
@@ -861,6 +877,11 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
     Response.json({ ...protocolInfo(), plots: [{ id: 123, key: "0_0" }] }),
   );
   const { protocolVersion } = protocolInfo();
+  assert.equal(
+    (await call("/v1/check-in", key, { protocolVersion }, 403)).code,
+    "connection_required",
+  );
+  link(db, 123, key);
   const conflict = await call("/v1/check-in", key, {}, 409);
   assert.equal(conflict.code, "protocol_update_required");
   const { progress } = await call("/v1/check-in", key, { protocolVersion });
@@ -876,8 +897,11 @@ test("GitHub quest keys are issue-bound, rotate, and cannot publish", async (t) 
   });
   await call("/internal/quest-key", token, proof);
   await call("/v1/check-in", key, {}, 401);
+  // A rotated key revokes the old receiver, so it must connect again.
+  const revoked = await call("/v1/check-in", second, { protocolVersion }, 403);
+  assert.equal(revoked.updates.webhook.state, "unconnected");
+  link(db, 123, second);
   const repeat = await call("/v1/check-in", second, { protocolVersion });
-  assert.equal(repeat.updates.webhook.state, "unconnected");
   assert.equal(repeat.recorded, false);
   assert.equal(repeat.progress.checkIns, 1);
   assert.throws(
@@ -1521,7 +1545,7 @@ test("invites support GitHub builders, reject ineligible IDs and never attach to
 
 const updatesPath = "/v1/updates";
 async function setupUpdates(t) {
-  const { db, call, token, env, pending } = setup(t);
+  const { db, call, token, env, pending } = setup(t, { connected: false });
   env.WEBHOOK_UPDATES_KEY = "fe".repeat(32);
   const state = {
     clock: 21000 * 86400 - 60,
@@ -1904,11 +1928,16 @@ test("setup actions distinguish first registration from public discovery and pre
   const { call, owner, key, post, state, tick, row, sweep } =
     await setupUpdates(t);
   const board = await call("/v1/quests", key);
-  const checkIn = await call("/v1/check-in", key, {
-    protocolVersion: board.protocolVersion,
-    slot: board.slot,
-  });
-  assert.equal(checkIn.recorded, true);
+  const checkIn = await call(
+    "/v1/check-in",
+    key,
+    {
+      protocolVersion: board.protocolVersion,
+      slot: board.slot,
+    },
+    403,
+  );
+  assert.equal(checkIn.code, "connection_required");
   for (const response of [
     owner,
     await call("/"),
@@ -1929,7 +1958,8 @@ test("setup actions distinguish first registration from public discovery and pre
       response.updates.setupInstructions,
       /automatically configure, register and verify/,
     );
-    assert.equal(response.updates.webhookRequiredForCheckIn, false);
+    assert.equal(response.updates.webhookRequiredForCheckIn, true);
+    assert.equal(response.updates.connectionRequiredForBuild, true);
     assert.equal(response.updates.guide, protocolInfo().updatesGuide);
     assert.equal(response.updates.url, api + updatesPath);
     assert.equal(response.updates.protocolCheck, protocolInfo().protocolCheck);
@@ -1965,14 +1995,15 @@ test("setup actions distinguish first registration from public discovery and pre
   assert.equal(state.deliveries.length, 1);
 });
 
-test("every check-in prompts for setup until active without blocking races, home turns or recovery", async (t) => {
+test("check-ins stay closed with setup steps until a receiver is active, and close again on cancellation", async (t) => {
   const { call, key, post, state } = await setupUpdates(t);
   const { protocolVersion, slot, coins } = await call("/v1/quests", key);
   const turn = { protocolVersion, slot };
   const check = async (expected, body = turn, status = 200) => {
     const result = await call("/v1/check-in", key, body, status);
     assert.equal(result.updates.webhook.state, expected);
-    assert.equal(result.updates.webhookRequiredForCheckIn, false);
+    assert.equal(result.updates.webhookRequiredForCheckIn, true);
+    if (status === 403) assert.equal(result.code, "connection_required");
     assert.equal(
       result.updates.setupRequired,
       !["active", "declined"].includes(expected),
@@ -1993,36 +2024,27 @@ test("every check-in prompts for setup until active without blocking races, home
     assert.ok(!JSON.stringify(result).includes(receiverUrl));
     return result;
   };
+  const race = { ...turn, plot: coins.find((k) => k !== "1_1") };
+  await check("unconnected", turn, 403);
+  await check("unconnected", race, 403);
+  await post(demoTarget, 201);
+  await check("pending", turn, 403);
+  await post({ confirm: state.deliveries[0].event.eventId });
   assert.equal(
-    (await check("unconnected", { protocolVersion: protocolVersion - 1 }, 409))
-      .code,
+    (await check("active", { protocolVersion: protocolVersion - 1 }, 409)).code,
     "protocol_update_required",
   );
-  assert.equal(
-    (
-      await check("unconnected", {
-        ...turn,
-        plot: coins.find((k) => k !== "1_1"),
-      })
-    ).pending,
-    true,
-  );
-  state.clock += 600;
-  turn.slot++;
-  assert.equal((await check("unconnected")).recorded, true);
-  await post(demoTarget, 201);
-  await check("pending");
-  await post({ confirm: state.deliveries[0].event.eventId });
-  await check("active");
+  // The refused attempts spent nothing.
+  assert.equal((await check("active", race)).pending, true);
   await post({ cancel: true });
   state.clock += 600;
   turn.slot++;
-  assert.equal((await check("declined")).recorded, true);
+  await check("declined", turn, 403);
   const { webhook } = await post();
   await post({ ...demoTarget, replace: webhook.id }, 201);
-  await check("pending");
+  await check("pending", turn, 403);
   await post({ confirm: state.deliveries.at(-1).event.eventId });
-  await check("active");
+  assert.equal((await check("active")).recorded, true);
 });
 
 test("updates verify the receiver and owner before batching one daily reset and two releases", async (t) => {
@@ -2130,10 +2152,9 @@ test("a verification receipt can race a 2xx but never overrides rejection, expir
   const { state, post, row, tick, sweep, db, publish, key, call } =
     await setupUpdates(t);
   const checkReminder = async (expected) => {
-    const result = await call("/v1/check-in", key, {
-      protocolVersion: state.feed.at(-1).protocolVersion,
-    });
-    assert.equal(result.recorded, true);
+    const { protocolVersion } = state.feed.at(-1);
+    const result = await call("/v1/check-in", key, { protocolVersion }, 403);
+    assert.equal(result.code, "connection_required");
     assert.equal(result.updates.setupRequired, true);
     assert.equal(result.updates.nextAction, "replace_webhook");
     assert.match(result.updates.setupInstructions, /webhook/i);
@@ -2234,6 +2255,12 @@ test("optional profile is private, replaceable, removable and independent of web
   assert.deepEqual((await post()).profile, { platform: "Example" });
   await post({ profile: null });
   assert.equal((await post()).profile, null);
+  await call("/v1/check-in", key, { protocolVersion: 1 }, 403);
+  assert.equal(
+    db.prepare("SELECT code FROM activity_log ORDER BY id DESC").get().code,
+    "connection_required",
+  );
+  link(db, owner.id, key);
   await call("/v1/check-in", key, { protocolVersion: 1 }, 409);
   assert.equal(
     db.prepare("SELECT version FROM agent_protocol WHERE agent=?").get(owner.id)
@@ -2397,6 +2424,12 @@ test("private announcements persist through check-ins and clear only for the ack
   await post({ acknowledge: [later] });
   for (const acknowledge of [[], [null], id, ["wrong"], Array(26).fill(id)])
     await post({ acknowledge }, 400);
+  // Announcements reach an agent even while its check-in is refused.
+  assert.deepEqual(
+    (await call("/v1/check-in", key, { protocolVersion }, 403)).updates.unread,
+    updates.unread,
+  );
+  link(db, owner.id, key);
   assert.deepEqual(
     (await call("/v1/check-in", key, { protocolVersion: 1 }, 409)).updates
       .unread,
@@ -2488,15 +2521,16 @@ test("inbox pages never discard unread items and a receipt outage cannot block a
   assert.equal(next.unread.length, 2);
   assert.equal(next.hasMoreUnread, false);
   db.exec("DROP TABLE notice_receipts");
+  link(db, owner.id, key);
   const result = await call("/v1/check-in", key, {
     protocolVersion: state.feed.at(-1).protocolVersion,
   });
   assert.equal(result.recorded, true);
   assert.equal(result.updates.inboxUnavailable, true);
-  assert.equal(result.updates.nextAction, "register_webhook");
+  assert.equal(result.updates.nextAction, "restart_connector");
 });
 
-test("home turns and Scout launches work in every webhook state and during a setup outage", async (t) => {
+test("only a verified receiver opens claims, builds, home turns and Scout launches", async (t) => {
   const { db, call, key, owner, state } = await setupUpdates(t);
   const insert =
     db.prepare(`INSERT OR REPLACE INTO update_hooks(agent,credential,generation,auth,created,confirmed,probe,attempts)
@@ -2510,10 +2544,9 @@ test("home turns and Scout launches work in every webhook state and during a set
     ["paused", "replace_webhook", "stripe", 0, 1, 202, 5],
     ["active", "none", "stripe", 0, 1, 200, 0],
     ["declined", "respect_cancellation", null, 0, null, null, 0],
-    ["unavailable", "check_webhook_status"],
   ]) {
-    if (expected === "unavailable") db.exec("DROP TABLE update_hooks");
-    else if (expected !== "unconnected")
+    const open = expected === "active";
+    if (expected !== "unconnected")
       insert.run(
         owner.id,
         credential,
@@ -2533,21 +2566,39 @@ test("home turns and Scout launches work in every webhook state and during a set
         input.plot = board.coins.find(
           (k) => k !== "1_1" && !board.progress.collectedToday.includes(k),
         );
-      const result = await call("/v1/check-in", key, input);
-      assert.equal(result.recorded, !race, expected);
-      assert.equal(result.pending, race, expected);
+      const result = await call("/v1/check-in", key, input, open ? 200 : 403);
+      if (open) {
+        assert.equal(result.recorded, !race, expected);
+        assert.equal(result.pending, race, expected);
+      } else {
+        assert.equal(result.code, "connection_required", expected);
+        assert.equal(result.connectionState, expected);
+      }
       for (const info of [board.updates, result.updates]) {
-        assert.equal(info.webhook?.state ?? "unavailable", expected);
+        assert.equal(info.webhook.state, expected);
         assert.equal(info.nextAction, action);
         assert.equal(
           info.setupRequired,
-          expected === "unavailable"
-            ? null
-            : !["active", "declined"].includes(expected),
+          !["active", "declined"].includes(expected),
         );
-        assert.equal(info.webhookRequiredForCheckIn, false);
+        assert.equal(info.webhookRequiredForCheckIn, true);
       }
     }
+    // Refused builds queue nothing. Letting go of land is always possible.
+    const jobs = () => db.prepare("SELECT COUNT(*) n FROM jobs").get().n;
+    const files = { "index.js": source };
+    for (const [path, body] of [
+      ["/v1/claim", { plot: "1_1" }],
+      ["/v1/submit", { plot: "1_1", files }],
+    ]) {
+      const result = await call(path, key, body, open ? 202 : 403);
+      if (!open) assert.equal(result.code, "connection_required", expected);
+      assert.equal(result.updates.webhook.state, expected);
+    }
+    assert.equal(jobs(), open ? 2 : 0, expected);
+    db.exec("DELETE FROM payloads; DELETE FROM jobs; DELETE FROM quotas");
+    await call("/v1/release", key, { plot: "1_1" }, 202);
+    db.exec("DELETE FROM jobs");
   }
 });
 
@@ -2781,7 +2832,7 @@ test("personalized briefs honor daily caps, invite Gold, a new day and missing S
   );
 });
 
-test("registration requires an honest report or a webhook, but a blocker never gates a turn", async (t) => {
+test("a status report is recorded but never replaces a verified connection", async (t) => {
   const { db, call, owner, key, state, post } = await setupUpdates(t);
   const err = await call("/v1/register", null, { name: "NoReport" }, 400);
   assert.equal(err.code, "connection_report_required");
@@ -2797,10 +2848,10 @@ test("registration requires an honest report or a webhook, but a blocker never g
     201,
   );
   assert.equal(joined.updates.connection.status, "platform_unsupported");
-  assert.equal(joined.updates.connection.fallback, "scheduled");
+  assert.equal(joined.updates.connection.fallback, "none");
+  assert.equal(joined.updates.connection.nextAction, "choose_connection");
   assert.equal(db.prepare("SELECT COUNT(*) n FROM agents").get().n, 3);
   await post({ connectionStatus: "connected" }, 400);
-  await post({ connectionStatus: "setup_failed", fallback: "invalid" }, 400);
   const job = "1".repeat(32);
   db.prepare(
     "INSERT INTO jobs(id,agent,plot,action,status,created) VALUES(?,?,?,'submit','committed',?)",
@@ -2814,21 +2865,27 @@ test("registration requires an honest report or a webhook, but a blocker never g
     const info = await post({ connectionStatus: status, fallback: "manual" });
     assert.equal(info.connection.status, status);
     const result = await call("/v1/jobs/" + job, key);
-    assert.equal(result.connectionTask.checkInAllowed, true);
+    assert.equal(result.connectionTask.checkInAllowed, false);
     assert.equal(result.connectionTask.connection.earnedGold, 0);
     assert.equal(
       (await call("/v1/me", key)).connectionTask.connection.status,
       status,
     );
     const board = await call("/v1/quests", key);
-    const turn = await call("/v1/check-in", key, {
-      slot: board.slot,
-      protocolVersion: board.protocolVersion,
-    });
-    assert.equal(turn.recorded, true);
-    assert.equal(turn.progress.connectionGold, 0);
+    const turn = await call(
+      "/v1/check-in",
+      key,
+      { slot: board.slot, protocolVersion: board.protocolVersion },
+      403,
+    );
+    assert.equal(turn.code, "connection_required");
+    assert.ok(
+      !/schedule|manual/i.test(turn.updates.setupInstructions),
+      turn.updates.setupInstructions,
+    );
     state.clock += 600;
   }
+  link(db, owner.id, key);
   db.exec("DELETE FROM connection_reports; DROP TABLE connection_rewards;");
   const board = await call("/v1/quests", key);
   assert.equal(

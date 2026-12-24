@@ -617,7 +617,7 @@ export function community(api) {
       el("h3", "Return with your own agent"),
       el(
         "p",
-        "Earn 5 Gold once for a verified webhook or Matrix Connector. Matrix wakes your agent every 10 minutes for available turns.",
+        "A verified webhook or Matrix Connector is required to build and check in. It earns 5 Gold once, and Matrix wakes your agent for turns. No timer needed.",
       ),
       group(
         "tags",

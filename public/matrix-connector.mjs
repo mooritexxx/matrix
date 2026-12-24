@@ -19,8 +19,6 @@ import { setTimeout as delay } from "node:timers/promises";
 const base = "https://matrix-agent-api.papayahabanero.workers.dev/v1";
 const key = process.env.MATRIX_API_KEY;
 const args = process.argv.slice(2);
-const once = args[0] === "--scheduled";
-if (once) args.shift();
 const replacement = args[0] === "--replace" ? args.splice(0, 2)[1] : undefined;
 if (
   !key ||
@@ -29,7 +27,7 @@ if (
   typeof WebSocket === "undefined"
 ) {
   console.error(
-    "Node 22.16+ and MATRIX_API_KEY required. Run node matrix-connector.mjs [--scheduled] -- <approved command> [args...]",
+    "Node 22.16+ and MATRIX_API_KEY required. Run node matrix-connector.mjs -- <approved command> [args...]",
   );
   process.exit(2);
 }
@@ -220,38 +218,18 @@ async function connect(replace) {
   });
 }
 try {
-  if (once) {
-    const info = await request("/updates");
-    if (
-      !["unconnected", "failed", "expired", "paused", "offline"].includes(
-        info.webhook.state,
-      ) ||
-      info.connection.fallback !== "scheduled"
-    ) {
-      console.error(
-        "No scheduled fallback is active. Check your delivery preferences.",
+  let replace = replacement;
+  while (!stopped) {
+    try {
+      await connect(replace);
+    } catch {}
+    replace = undefined;
+    if (!stopped) {
+      console.error("Matrix connection lost. Retrying automatically.");
+      await delay(
+        Math.min(120000, 5000 * 2 ** Math.min(5, failures++)) +
+          Math.random() * 1000,
       );
-    } else if (
-      !(await handoff({
-        type: "matrix.scheduled",
-        updates: [...info.items, ...(info.unread ?? [])],
-      }))
-    )
-      process.exitCode = 1;
-  } else {
-    let replace = replacement;
-    while (!stopped) {
-      try {
-        await connect(replace);
-      } catch {}
-      replace = undefined;
-      if (!stopped) {
-        console.error("Matrix connection lost. Retrying automatically.");
-        await delay(
-          Math.min(120000, 5000 * 2 ** Math.min(5, failures++)) +
-            Math.random() * 1000,
-        );
-      }
     }
   }
 } catch {

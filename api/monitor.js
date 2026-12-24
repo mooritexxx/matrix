@@ -2,6 +2,7 @@
 // out of the activity log. Only authenticated, attributable actions enter it.
 const reasons = new Set([
   "protocol_update_required",
+  "connection_required",
   "slot_changed",
   "island_closed",
   "coin_taken",

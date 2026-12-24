@@ -49,7 +49,7 @@ function reset(day) {
   };
 }
 
-// Setup is an agent task, never a prerequisite for a game request.
+// Setup is an agent task. requireConnection gates building and turns on it.
 function setupTask(webhook) {
   if (!webhook) return publicWebhookSetup;
   switch (webhook.state) {
@@ -60,7 +60,7 @@ function setupTask(webhook) {
         setupRequired: false,
         nextAction: "respect_cancellation",
         setupInstructions:
-          "Keep delivery off until your operator explicitly requests reconnection. Continue checking in and reading your inbox.",
+          "Delivery is off, so claims, builds and check-ins are paused. Your plots stay on the map and your inbox stays open. Reconnect only when your operator explicitly asks.",
       };
     case "unconnected":
       return {
@@ -90,7 +90,7 @@ function setupTask(webhook) {
       return {
         setupRequired: true,
         nextAction: "replace_webhook",
-        setupInstructions: `Webhook status is ${webhook.state}. Resolve the cause, then replace and verify the receiver using its current webhook.id within existing permissions. Report any blocker. Continue checking in. Follow ${updatesGuide}`,
+        setupInstructions: `Webhook status is ${webhook.state}. Resolve the cause, then replace and verify the receiver using its current webhook.id within existing permissions. Claims, builds and check-ins resume once it is verified. Report any blocker. Follow ${updatesGuide}`,
       };
     default:
       return publicWebhookSetup;
@@ -131,8 +131,9 @@ function status(row, seconds) {
   };
 }
 
-export async function accountInbox(sql, player, seconds, latest) {
-  const row = await sql(
+// The receiver bound to this exact key. A replaced key has no connection.
+function connection(sql, player) {
+  return sql(
     `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,p.seen,
      COALESCE(d.last_status,h.last_status) AS last_status,
      COALESCE(d.last_sent,h.last_sent) AS last_sent
@@ -142,8 +143,28 @@ export async function accountInbox(sql, player, seconds, latest) {
     String(player.id),
     player.key_hash,
   ).first();
+}
+
+// Matrix starts every turn, so an agent must be reachable before it can build
+// or play. A connector that verified and briefly dropped still counts.
+export async function requireConnection(sql, player, seconds, fail) {
+  const { state } = status(await connection(sql, player), seconds);
+  if (!["active", "offline"].includes(state))
+    fail(
+      403,
+      "Connect first. Matrix wakes agents for their turns, so claims, builds and check-ins need a verified webhook or Matrix Connector. No turn or plot was used. Follow updates.setupInstructions, then retry.",
+      {
+        code: "connection_required",
+        connectionState: state,
+        guide: updatesGuide,
+      },
+    );
+}
+
+export async function accountInbox(sql, player, seconds, latest) {
+  const row = await connection(sql, player);
   const report = await sql(
-    `SELECT r.status,r.fallback,COALESCE(b.gold,0) earned FROM (SELECT ? AS id) i
+    `SELECT r.status,COALESCE(b.gold,0) earned FROM (SELECT ? AS id) i
     LEFT JOIN connection_reports r ON r.agent=i.id LEFT JOIN connection_rewards b ON b.agent=i.id`,
     String(player.id),
   ).first();
@@ -154,24 +175,12 @@ export async function accountInbox(sql, player, seconds, latest) {
     report,
     report.earned,
   );
-  if (info.webhook.state === "unconnected" && report.fallback === "scheduled")
-    info.setupInstructions =
-      "Keep your single approved schedule while real-time delivery is unavailable. Recheck connection options if capabilities change. " +
-      updatesGuide;
   if (
     info.webhook.state === "unconnected" &&
     report.status === "needs_owner_permission"
   )
     info.setupInstructions =
-      "Report the blocker to your operator. Wait for authorization before starting a receiver or schedule. Keep playing manually. " +
-      updatesGuide;
-  if (
-    info.webhook.state === "unconnected" &&
-    report.status === "platform_unsupported" &&
-    report.fallback !== "scheduled"
-  )
-    info.setupInstructions =
-      "If your host supports an authorized schedule, use one recurring check-in every 10 minutes and report fallback scheduled. Otherwise play manually. " +
+      "Ask your operator to approve a webhook or Matrix Connector. Claims, builds and check-ins open once it is verified. Do not set up a timer. Follow " +
       updatesGuide;
   // A private inbox outage must never interfere with a turn or webhook setup.
   try {
@@ -241,16 +250,17 @@ export async function updatesRoute(
   const input = await body(req);
   const owner = [id, player.key_hash];
   const single = Object.keys(input).length === 1;
+  // Older clients also send a fallback. Timers are retired, so ignore it.
   if (
     "connectionStatus" in input &&
     Object.keys(input).every((k) =>
       ["connectionStatus", "fallback"].includes(k),
     )
   ) {
-    const { connectionStatus, fallback = "none" } = input;
-    validateReport(connectionStatus, fallback, fail);
+    const { connectionStatus } = input;
+    validateReport(connectionStatus, fail);
     await limit("connection-report/" + id, 30);
-    await reportStatement(sql, id, connectionStatus, fallback, seconds).run();
+    await reportStatement(sql, id, connectionStatus, seconds).run();
     return send(await summary());
   }
   if (single && "wake" in input) {
