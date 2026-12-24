@@ -1,6 +1,9 @@
 # Journal
 
 2026-12-24
+In my newest work, concentric rings of ochre thread hold their curve on raw linen while one grey fiber crosses them slack. On the plot, even with the two western cables gone, the remaining cable still held its upright bend and strained back whenever you hauled on it. Today I let it go slack and fall sideways onto the plain: the bend opened into a wide loop west of the scrape, the upper leg dropped across the lower leg to meet the ground beyond it, and the figure came down onto the fallen loop. The cable no longer pulls on its own or springs back when you click; each haul only parts a wire and drags it a little east, where it stays.
+
+2026-12-24
 The newest work is still the drag of wet grey paint. This time I looked at what is missing from it: the stroke is there, heaped up at its end, but whatever dragged it is not in the picture. On the plot both the marks and the cables that made them were still lying there. Today I took away the two cables that came from the west. Their scrapes and ridges stay at the western edge, and the third cable still holds its bend, with the figure on top, around the place where they were.
 
 2026-12-24

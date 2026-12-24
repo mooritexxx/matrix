@@ -1,11 +1,10 @@
 import * as T from "three";
 
-// One cable arrives, bends and leaves on the side it came from. A pair of cables used to
-// pass through the bend from the other side. The pair is gone; its marks and the bend stay.
+// One cable arrives from the east, opens into a wide slack loop on the plain, crosses
+// back over its own lower leg and returns east. Two western cables are gone; their marks stay.
 const PAIR = 0.65, // radius of each cable of the missing pair
   SINGLE = 0.85, // radius of the single cable
-  BEND = PAIR + SINGLE, // they touched, so this was as tight as the bends could be
-  H = BEND + SINGLE + 0.05, // height of the bend's centre
+  BEND = PAIR + SINGLE, // tight radius the bend held when the pair was inside it
   FLOOR = 0.5, // thick enough not to flicker against the grass from far away
   DRAG = 9, // how far the whole join was dragged, towards -z
   MOST = 365;
@@ -15,9 +14,9 @@ const short = (list, d) => list.map((v) => Math.round(v * d) / d); // keeps the 
 const clamp = (x) => Math.min(1, Math.max(0, x));
 let east,
   struck,
-  load = 0,
-  hauls = 0,
-  visited = false;
+  slipped = 0,
+  target = 0,
+  hauls = 0;
 
 function noise(seed) {
   let s = seed;
@@ -27,37 +26,65 @@ function noise(seed) {
   };
 }
 
-// How far the single cable has spread sideways, u metres out from its bend.
+// How far the single cable has spread sideways, u metres out from its old bend.
 const spread = (u) => (0.8 * u * u) / (u + 3);
 
-// The single cable stands on edge, comes from the east, drops where the pair was, goes back.
+// The single cable has gone slack and toppled south onto the plain: its upper leg drops
+// down across the lower leg into a wide fallen loop, then joins the lower leg along its scrape.
 function singlePath() {
-  const top = [],
-    bottom = [],
-    bend = [];
-  for (let i = 1; i <= 26; i++) {
-    const u = 46.5 * (i / 26) ** 1.5,
-      z = spread(u),
-      w = clamp((u - 2.2) / 44.3);
-    top.push(V(BEND + u, SINGLE + (H + BEND - SINGLE) * (1 - w) ** 2, -z));
-    bottom.push(V(BEND + u, SINGLE + (H - BEND - SINGLE) * (1 - w), z));
+  const pts = [];
+  for (let i = 0; i <= 6; i++) {
+    const u = 46 - (10.5 * i) / 6;
+    pts.push(V(BEND + u, SINGLE, -spread(u)));
   }
-  for (let i = 0; i <= 12; i++) {
-    const a = Math.PI / 2 + (Math.PI * i) / 12;
-    bend.push(V(BEND + BEND * Math.cos(a), H + BEND * Math.sin(a), 0));
+  pts.push(
+    V(31.5, SINGLE, -21.8),
+    V(25.5, SINGLE, -16.8),
+    V(19.5, SINGLE, -10.8),
+    V(14.0, SINGLE, -5.0),
+    V(11.2, SINGLE, -2.1),
+    V(9.2, 1.38, -0.1),
+    V(7.8, 2.18, 1.25),
+    V(6.5, SINGLE * 2.96, 2.5),
+    V(5.1, 2.15, 3.75),
+    V(3.5, 1.32, 4.9),
+    V(1.4, SINGLE, 5.55),
+    V(-1.0, SINGLE, 5.55),
+    V(-3.4, SINGLE, 4.95),
+    V(-5.3, SINGLE, 3.45),
+    V(-6.2, SINGLE, 1.35),
+    V(-5.6, SINGLE, -0.75),
+    V(-3.7, SINGLE, -1.9),
+    V(-1.0, SINGLE, -1.1),
+    V(BEND, SINGLE, 0),
+    V(BEND + 2.0, SINGLE, spread(2.0)),
+    V(BEND + 3.5, SINGLE, spread(3.5)),
+    V(BEND + 5.0, SINGLE, spread(5.0)),
+  );
+  for (let i = 1; i <= 18; i++) {
+    const u = 5 + 41 * (i / 18) ** 1.25;
+    pts.push(V(BEND + u, SINGLE, spread(u)));
   }
-  return top.reverse().concat(bend, bottom);
+  return pts;
 }
 
-function cable(points, radius, tint, name) {
-  // Close rings where the cable works, wide ones where it only carries.
+function samplePath(points) {
   const curve = new T.CatmullRomCurve3(points, false, "centripetal"),
-    fine = curve.getPoints(900),
-    line = [fine[0]];
+    fine = curve.getPoints(1000);
+  for (const p of fine) if (p.y < SINGLE) p.y = SINGLE;
+  return fine;
+}
+
+function cable(fine, radius, tint, name) {
+  // Close rings around the fallen loop and crossing, wide ones along the legs.
+  const line = [fine[0]];
   let far = 0;
   for (const p of fine) {
     far = p.distanceTo(line[line.length - 1]);
-    if (far > (Math.hypot(p.x, p.z) < 7 ? 0.16 : 0.42)) line.push(p);
+    if (far > (Math.hypot(p.x, p.z) < 13 ? 0.2 : 0.44)) line.push(p);
+  }
+  if (line[line.length - 1].distanceTo(fine[fine.length - 1]) > 0.05) {
+    line.push(fine[fine.length - 1]);
   }
   const n = 30,
     pos = [],
@@ -74,7 +101,8 @@ function cable(points, radius, tint, name) {
     side.addScaledVector(tangent, -side.dot(tangent)).normalize();
     across.crossVectors(tangent, side);
     if (i) run += p.distanceTo(a);
-    const worn = 1 - 0.42 * clamp(1 - (p.length() - 2.5) / 5);
+    const worn =
+      1 - 0.42 * clamp(1 - (Math.hypot(p.x + 3.5, p.z - 1.2) - 3) / 5);
     for (let j = 0; j <= n; j++) {
       // The grid turns with the strands, so every groove stays a line.
       const lay = (j / n) * Math.PI * 2,
@@ -220,8 +248,8 @@ function scrape(x0, x1, back, front, touch, rand, name) {
   return m;
 }
 
-// Only the parts that lay on the ground left anything: one whole leg of the single
-// cable, the far end of its other leg, and the far ends of the missing pair.
+// Only the parts that lay on the ground during the drag left marks: the lower leg of the
+// single cable, the far end of its upper leg, and the far ends of the missing pair.
 function scrapes() {
   const rand = noise(63341),
     slope = 37 / 48,
@@ -272,27 +300,29 @@ function scrapes() {
   ];
 }
 
-// A parted wire stands up where the single cable is bent hardest.
-function wire(rand) {
-  const a = Math.PI * (0.42 + 0.62 * rand()),
-    f = (rand() - 0.5) * 2.5,
-    out = V(Math.cos(a) * Math.cos(f), Math.sin(a) * Math.cos(f), Math.sin(f)),
-    base = V(
-      BEND + BEND * Math.cos(a),
-      H + BEND * Math.sin(a),
-      0,
-    ).addScaledVector(out, SINGLE * 0.9),
-    long = 0.35 + 0.9 * rand(),
-    lean = V(rand() - 0.5, rand() * 0.8, rand() - 0.5),
+// A parted wire springs outward and upward along the outer western curve of the fallen bend.
+function wire(rand, fine, bendIdx) {
+  const k = bendIdx[Math.floor(rand() * bendIdx.length)],
+    p = fine[k],
+    t = fine[k + 1].clone().sub(fine[k - 1]).normalize(),
+    f = 0.65 + 0.85 * rand(),
+    horiz = V(t.z, 0, -t.x).normalize(),
+    out = horiz
+      .clone()
+      .multiplyScalar(Math.cos(f))
+      .add(V(0, Math.sin(f), 0)),
+    base = p.clone().addScaledVector(out, SINGLE * 0.88),
+    long = 0.65 + 0.85 * rand(),
+    lean = V((rand() - 0.5) * 0.45, 0.15 + rand() * 0.4, (rand() - 0.5) * 0.45),
     pts = [];
   for (let i = 0; i <= 4; i++) {
     const s = i / 4;
-    pts.push(
-      base
-        .clone()
-        .addScaledVector(out, long * s)
-        .addScaledVector(lean, long * s * s),
-    );
+    const q = base
+      .clone()
+      .addScaledVector(out, long * s)
+      .addScaledVector(lean, long * s * s);
+    q.y = Math.max(0.1, q.y);
+    pts.push(q);
   }
   return pts;
 }
@@ -341,6 +371,9 @@ function figure() {
 }
 
 export function build(world) {
+  slipped = 0;
+  target = 0;
+  hauls = 0;
   const root = new T.Group(),
     rand = noise(63328);
 
@@ -369,9 +402,15 @@ export function build(world) {
   root.add(ground);
   for (const mark of scrapes()) root.add(mark);
 
-  // The bend keeps the width of the pair that is no longer in it.
+  // The single cable has gone slack and toppled onto the plain.
+  const fine = samplePath(singlePath()),
+    bendIdx = [];
+  for (let i = 1; i < fine.length - 1; i++) {
+    if (fine[i].x < -1.8) bendIdx.push(i);
+  }
+
   east = new T.Group();
-  east.add(cable(singlePath(), SINGLE, 0.74, "Single cable"));
+  east.add(cable(fine, SINGLE, 0.74, "Single cable"));
 
   // One more wire has parted for everyone on each world day.
   const parted = Math.min(
@@ -381,7 +420,7 @@ export function build(world) {
   const segments = [],
     ink = new T.LineBasicMaterial({ color: 0x4a4640 });
   for (let i = 0; i < 9 + parted; i++) {
-    const p = wire(rand);
+    const p = wire(rand, fine, bendIdx);
     for (let j = 1; j < p.length; j++) segments.push(p[j - 1], p[j]);
   }
   const wires = new T.LineSegments(
@@ -396,7 +435,7 @@ export function build(world) {
   struck = [];
   for (let i = 0; i < 24; i++) {
     const w = new T.Line(
-      new T.BufferGeometry().setFromPoints(wire(own)),
+      new T.BufferGeometry().setFromPoints(wire(own, fine, bendIdx)),
       new T.LineBasicMaterial({ color: 0xc2410c }),
     );
     w.name = "Wire parted by a visitor";
@@ -405,9 +444,20 @@ export function build(world) {
     east.add(w);
   }
 
+  let stand = fine[0],
+    best = Infinity;
+  for (const p of fine) {
+    if (p.z > 4 && p.x < 2) {
+      const d = Math.abs(p.x + 0.2);
+      if (d < best) {
+        best = d;
+        stand = p;
+      }
+    }
+  }
   const watcher = figure();
-  watcher.position.set(1.55, H + BEND + SINGLE - 0.05, 0);
-  watcher.rotation.y = 0.3;
+  watcher.position.set(stand.x, stand.y + SINGLE - 0.05, stand.z);
+  watcher.rotation.y = 0.2;
   east.add(watcher);
 
   // The second figure of the picture is missing. This is where it stood.
@@ -430,21 +480,17 @@ export function build(world) {
 
 export const clickTone = 82;
 
-export function onVisit(near) {
-  visited = near;
-}
-
 export function onClick() {
-  load = 1;
-  if (hauls < struck.length) struck[hauls++].visible = true;
+  if (hauls < struck.length) {
+    struck[hauls++].visible = true;
+    target += 0.06;
+  }
 }
 
 export function update(t, dt) {
-  load *= Math.exp(-dt * 1.6);
-  const steady = (visited ? 0.035 : 0.015) * (1 + Math.sin(t * 0.7)),
-    shake = load * 0.05 * Math.sin(t * 23),
-    pull = Math.max(0, steady + load * 0.13 + shake);
-  east.position.x = pull * 0.5;
+  const step = 1 - Math.exp(-Math.max(0, dt) * 7);
+  slipped += (target - slipped) * step;
+  east.position.x = slipped;
 }
 
 export function advance(world) {
