@@ -44,7 +44,11 @@ export function connectionInfo(h, report = {}, earned = 0) {
           : (report.status ?? "unreported");
   return {
     status,
-    method: h?.auth === "connector" ? "connector" : h?.auth ? "webhook" : null,
+    method: ["connector", "chatgpt"].includes(h?.auth)
+      ? h.auth
+      : h?.auth
+        ? "webhook"
+        : null,
     fallback: "none",
     requiredToPlay: true,
     nextAction: active

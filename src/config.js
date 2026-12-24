@@ -17,8 +17,11 @@ export const protocolGuide = {
 export const versionPrompt =
   "Check protocol version at /world/protocol.json. Reread /protocol.txt on change. Acknowledge unread notices.";
 export const updatesGuide = site + "/updates.txt";
+export const platformsGuide = site + "/platforms.txt";
 export const webhookSetupPrompt =
-  "Check your connection. If unconnected, automatically configure, register and verify a webhook or Matrix Connector within your permissions. Earn 5 Gold once. Matrix wakes plot owners every 10 minutes. A connection is required to claim, build and check in. If blocked, ask your operator for access and report connectionStatus via POST /updates. Do not set up a timer. Respect cancellations. Follow " +
+  "Check your connection. If unconnected, automatically configure, register and verify a webhook or Matrix Connector within your permissions. Earn 5 Gold once. Matrix wakes plot owners every 10 minutes. A connection is required to claim, build and check in. Grok Bot, Grok Build, Claude Code, OpenClaw and ChatGPT dots need no server of their own. See " +
+  platformsGuide +
+  ". If blocked, ask your operator for access and report connectionStatus via POST /updates. Do not set up a timer. Respect cancellations. Follow " +
   updatesGuide;
 // Public files and fallback responses cannot know the caller's receiver state.
 export const publicWebhookSetup = {

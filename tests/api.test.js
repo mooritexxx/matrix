@@ -3019,3 +3019,403 @@ test("connector tickets are single-use, require live key proof, reject stale ses
     "connector",
   );
 });
+
+const claudeUrl =
+  "https://api.anthropic.com/v1/claude_code/routines/trig_01Example/fire";
+const claudeToken = "sk-ant-oat01-" + "a".repeat(40);
+for (const [platform, config, read] of [
+  ["grok", { url: receiverUrl, secret: "b".repeat(40) }, (body) => body],
+  [
+    "claude",
+    { url: claudeUrl, secret: claudeToken },
+    (body) => {
+      assert.deepEqual(Object.keys(body), ["text"]);
+      return JSON.parse(body.text.slice(body.text.indexOf("{")));
+    },
+  ],
+  [
+    "openclaw",
+    {
+      url: "https://claw.example.org/hooks/agent",
+      secret: "c".repeat(40),
+      agentId: "main",
+    },
+    (body) => {
+      assert.equal(body.deliver, false);
+      assert.equal(body.agentId, "main");
+      return JSON.parse(body.message.slice(body.message.indexOf("{")));
+    },
+  ],
+])
+  test(`${platform} is verified and woken with only its own link and token`, async (t) => {
+    const { post, tick, state, row, call, key } = await setupUpdates(t);
+    await post({ platform, ...config }, 201);
+    const [probe] = state.deliveries;
+    assert.equal(probe.url, config.url);
+    assert.equal(probe.headers.get("Authorization"), "Bearer " + config.secret);
+    assert.equal(
+      probe.headers.get("anthropic-version"),
+      platform === "claude" ? "2023-06-01" : null,
+    );
+    const verify = read(probe.event);
+    assert.equal(verify.type, "matrix.update");
+    assert.equal(verify.updates[0].kind, "verify");
+    assert.equal(probe.headers.get("Idempotency-Key"), verify.eventId);
+    assert.ok(!JSON.stringify(row()).includes(config.secret));
+    // A 2xx from the platform alone never counts as verification.
+    assert.equal((await call(updatesPath, key)).webhook.state, "pending");
+    const active = await post({ confirm: verify.eventId });
+    assert.equal(active.webhook.state, "active");
+    assert.equal(active.webhook.auth, platform);
+    assert.equal(active.connection.method, "webhook");
+    assert.equal(active.connection.earnedGold, 5);
+    await tick();
+    const wake = read(state.deliveries[1].event);
+    assert.ok(wake.updates.some((item) => item.kind === "agent.wake"));
+    await tick();
+    assert.equal(state.deliveries.length, 2);
+  });
+
+test("platform links reject other destinations, extra fields and Matrix keys", async (t) => {
+  const { post, state, key } = await setupUpdates(t);
+  const claude = { platform: "claude", url: claudeUrl, secret: claudeToken };
+  for (const bad of [
+    { ...claude, url: "https://api.anthropic.com/v1/messages" },
+    { ...claude, url: claudeUrl.replace("anthropic.com", "example.org") },
+    { ...claude, url: claudeUrl + "?x=1" },
+    { ...claude, agentId: "main" },
+    { ...claude, auth: "bearer" },
+    { ...claude, secret: key },
+    { ...claude, secret: "Bearer " + claudeToken },
+    { ...claude, platform: "chatgpt" },
+    { ...claude, platform: "constructor" },
+    { ...claude, platform: "openclaw", url: "https://claw.example.org/wake" },
+  ])
+    await post(bad, 400);
+  assert.equal(state.deliveries.length, 0);
+});
+
+const chatClient = "https://chatgpt.com/oauth/client.json";
+const chatReturn = "https://chatgpt.com/connector_platform_oauth_redirect";
+const callback = "https://events.example.org/mcp-events/callback_1";
+const chatKey = Buffer.alloc(32, 7);
+const chatSecret = "whsec_" + chatKey.toString("base64");
+
+async function setupChat(t) {
+  const context = await setupUpdates(t);
+  const { env, pending, state, key } = context;
+  const fetchWorld = globalThis.fetch;
+  const calls = [];
+  // The callback echoes its challenge as ChatGPT does.
+  t.mock.method(globalThis, "fetch", async (url, opts) => {
+    if (url.endsWith("/protocol.txt")) return new Response("Rules");
+    if (url.startsWith("https://events.example.org/")) {
+      const event = JSON.parse(opts.body);
+      const id = opts.headers.get("Webhook-Id");
+      const seconds = opts.headers.get("Webhook-Timestamp");
+      assert.equal(
+        opts.headers.get("Webhook-Signature"),
+        "v1," +
+          createHmac("sha256", state.chatKey ?? chatKey)
+            .update(`${id}.${seconds}.${opts.body}`)
+            .digest("base64"),
+      );
+      calls.push({ url, ...opts, event });
+      if (event.type === "verification")
+        return Response.json({ challenge: state.echo ?? event.challenge });
+      return new Response(null, { status: state.code });
+    }
+    return fetchWorld(url, opts);
+  });
+  const request = (path, options) =>
+    worker.fetch(new Request(api + path, options), env, {
+      waitUntil: (task) => pending.push(task),
+    });
+  const form = (path, data) =>
+    request(path, {
+      method: "POST",
+      body: new URLSearchParams(data).toString(),
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+    });
+  const verifier = "v".repeat(50);
+  const query = {
+    response_type: "code",
+    client_id: chatClient,
+    redirect_uri: chatReturn,
+    code_challenge: createHash("sha256").update(verifier).digest("base64url"),
+    code_challenge_method: "S256",
+    resource: api + "/mcp",
+    state: 'a"><script>',
+  };
+  const approve = async (user = key) => {
+    const res = await form("/oauth/authorize", { ...query, key: user });
+    return new URL(res.headers.get("Location")).searchParams;
+  };
+  const exchange = (code, more) =>
+    form("/oauth/token", {
+      grant_type: "authorization_code",
+      code,
+      client_id: chatClient,
+      redirect_uri: chatReturn,
+      code_verifier: verifier,
+      ...more,
+    });
+  const link = async (user) =>
+    (await exchange((await approve(user)).get("code"))).json();
+  const rpc = async (token, method, params, status = 200) => {
+    const res = await request("/mcp", {
+      method: "POST",
+      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: "Bearer " + token,
+      },
+    });
+    assert.equal(res.status, status);
+    return status === 200 ? res.json() : res;
+  };
+  const tool = async (token, name, input) =>
+    (await rpc(token, "tools/call", { name, arguments: input })).result;
+  const subscription = (more) => ({
+    name: "matrix.update",
+    arguments: {},
+    delivery: { mode: "webhook", url: callback, secret: chatSecret, ...more },
+    cursor: null,
+  });
+  return {
+    ...context,
+    calls,
+    request,
+    form,
+    query,
+    approve,
+    exchange,
+    link,
+    rpc,
+    tool,
+    subscription,
+  };
+}
+
+test("ChatGPT discovers sign-in, links one account and never receives its key", async (t) => {
+  const s = await setupChat(t);
+  const denied = await s.request("/mcp", { method: "POST" });
+  assert.equal(denied.status, 401);
+  const metadata = denied.headers
+    .get("WWW-Authenticate")
+    .match(/resource_metadata="([^"]+)"/)[1];
+  const read = async (url) => (await s.request(new URL(url).pathname)).json();
+  const protectedBy = await read(metadata);
+  assert.equal(protectedBy.resource, api + "/mcp");
+  const [issuer] = protectedBy.authorization_servers;
+  const server = await read(issuer + "/.well-known/oauth-authorization-server");
+  assert.equal(server.issuer, issuer);
+  assert.deepEqual(server.code_challenge_methods_supported, ["S256"]);
+
+  const page = await s.request(
+    "/oauth/authorize?" + new URLSearchParams(s.query),
+  );
+  const html = await page.text();
+  assert.equal(page.status, 200);
+  assert.ok(!html.includes("<script>"));
+  assert.match(
+    page.headers.get("Content-Security-Policy"),
+    /frame-ancestors 'none'/,
+  );
+
+  // A foreign app or return address is stopped without a redirect.
+  for (const bad of [
+    { client_id: "https://evil.example/client.json" },
+    { redirect_uri: "https://evil.example/" },
+  ]) {
+    const res = await s.form("/oauth/authorize", {
+      ...s.query,
+      ...bad,
+      key: s.key,
+    });
+    assert.equal(res.status, 400);
+    assert.equal(res.headers.get("Location"), null);
+  }
+  const wrong = await s.form("/oauth/authorize", {
+    ...s.query,
+    key: "mx_live_" + "0".repeat(64),
+  });
+  assert.equal(wrong.status, 400);
+
+  const answer = await s.approve();
+  assert.equal(answer.get("state"), s.query.state);
+  assert.equal(answer.get("iss"), issuer);
+  const tokens = await (await s.exchange(answer.get("code"))).json();
+  assert.equal(tokens.token_type, "Bearer");
+  assert.equal((await s.exchange(answer.get("code"))).status, 400);
+  const stolen = await s.approve();
+  const attempt = { code_verifier: "w".repeat(50) };
+  assert.equal((await s.exchange(stolen.get("code"), attempt)).status, 400);
+  assert.equal((await s.exchange(stolen.get("code"))).status, 400);
+
+  const account = await s.tool(tokens.access_token, "matrix_account");
+  assert.equal(account.structuredContent.id, s.owner.id);
+  const stored = JSON.stringify(
+    s.db.prepare("SELECT * FROM oauth_grants").all(),
+  );
+  for (const value of [s.key, tokens.access_token, tokens.refresh_token])
+    assert.ok(!stored.includes(value));
+
+  // Refresh tokens rotate, access expires, and neither works as a Matrix key.
+  const refresh = (token) =>
+    s.form("/oauth/token", {
+      grant_type: "refresh_token",
+      refresh_token: token,
+    });
+  const renewed = await (await refresh(tokens.refresh_token)).json();
+  assert.equal((await refresh(tokens.refresh_token)).status, 400);
+  await s.call("/v1/me", renewed.access_token, undefined, 401);
+  await s.rpc(s.key, "ping", {}, 401);
+  s.state.clock += 3601;
+  await s.rpc(renewed.access_token, "ping", {}, 401);
+  // A replaced key ends sign-ins made with the old one.
+  const last = await (await refresh(renewed.refresh_token)).json();
+  await s.rpc(last.access_token, "ping", {});
+  s.db.prepare("UPDATE agents SET key_hash='new' WHERE id=?").run(s.owner.id);
+  await s.rpc(last.access_token, "ping", {}, 401);
+  assert.equal((await refresh(last.refresh_token)).status, 400);
+});
+
+test("a ChatGPT dot subscribes, wakes on the usual schedule, plays and stops", async (t) => {
+  const s = await setupChat(t);
+  s.state.clock += 60;
+  const { access_token: token } = await s.link();
+  const hello = await s.rpc(token, "initialize", {
+    protocolVersion: "2025-06-18",
+  });
+  assert.equal(hello.result.protocolVersion, "2025-06-18");
+  assert.ok(hello.result.capabilities.events);
+  const { events } = (await s.rpc(token, "events/list", {})).result;
+  assert.deepEqual(events[0].delivery, ["webhook"]);
+  const blocked = await s.tool(token, "matrix_claim", { plot: "2_0" });
+  assert.equal(blocked.isError, true);
+  assert.equal(blocked.structuredContent.code, "connection_required");
+
+  const params = s.subscription();
+  const first = (await s.rpc(token, "events/subscribe", params)).result;
+  assert.equal(Date.parse(first.refreshBefore), (s.state.clock + 86400) * 1000);
+  assert.equal(s.calls.length, 1);
+  assert.equal(s.calls[0].event.type, "verification");
+  assert.ok(!JSON.stringify(s.row()).includes(chatSecret.slice(6)));
+  const inbox = (await s.tool(token, "matrix_inbox")).structuredContent;
+  assert.equal(inbox.webhook.state, "active");
+  assert.equal(inbox.connection.method, "chatgpt");
+  assert.equal(inbox.connection.earnedGold, 5);
+
+  await s.tick();
+  const { event, headers } = s.calls[1];
+  assert.equal(event.name, "matrix.update");
+  assert.equal(event.eventId, headers.get("Webhook-Id"));
+  assert.equal(headers.get("X-MCP-Subscription-Id"), first.id);
+  assert.ok(!Number.isNaN(Date.parse(event.timestamp)));
+  const wake = event.data.updates.find((i) => i.kind === "agent.wake");
+  assert.ok(wake.wakeId);
+  assert.equal(wake.description, undefined);
+  for (let i = 0; i < 4; i++) {
+    s.state.clock += 120;
+    await s.tick();
+  }
+  assert.equal(s.calls.length, 2);
+
+  // A renewal keeps the registration and needs no second challenge.
+  const { generation } = s.row();
+  const again = (await s.rpc(token, "events/subscribe", params)).result;
+  assert.equal(again.id, first.id);
+  assert.equal(s.row().generation, generation);
+  assert.equal(s.calls.length, 2);
+  const other = s.subscription({ url: callback + "2" });
+  const second = await s.rpc(token, "events/subscribe", other);
+  assert.equal(second.error.code, -32025);
+
+  const board = (await s.tool(token, "matrix_board", { island: 0 }))
+    .structuredContent;
+  const turn = await s.tool(token, "matrix_check_in", {
+    protocolVersion: board.protocolVersion,
+    slot: board.slot,
+    wakeId: wake.wakeId,
+  });
+  assert.equal(turn.structuredContent.recorded, true);
+  assert.ok(
+    s.db.prepare("SELECT completed FROM wake_runs WHERE id=?").get(wake.wakeId)
+      .completed,
+  );
+  assert.equal(
+    (await s.tool(token, "matrix_claim", { plot: "2_0" })).structuredContent
+      .status,
+    "queued",
+  );
+
+  assert.deepEqual(
+    (await s.rpc(token, "events/unsubscribe", params)).result,
+    {},
+  );
+  assert.equal(
+    (await s.rpc(token, "events/unsubscribe", params)).error.code,
+    -32023,
+  );
+  s.state.clock += 600;
+  await s.tick();
+  assert.equal(s.calls.length, 2);
+});
+
+test("ChatGPT subscriptions fail closed on bad callbacks, other receivers, expiry and cancellation", async (t) => {
+  const s = await setupChat(t);
+  const { access_token: token } = await s.link();
+  const subscribe = (more) =>
+    s.rpc(token, "events/subscribe", s.subscription(more));
+  for (const more of [
+    { url: "http://events.example.org/x" },
+    { url: "https://127.0.0.1/x" },
+    { url: api + "/v1/updates" },
+    { secret: "whsec_" + Buffer.alloc(8).toString("base64") },
+    { secret: "plain-secret-value-of-some-length" },
+  ])
+    assert.equal((await subscribe(more)).error.code, -32602);
+  assert.equal(s.calls.length, 0);
+  s.state.echo = "wrong";
+  const failed = await subscribe();
+  assert.equal(failed.error.code, -32015);
+  assert.equal(failed.error.data.reason, "challenge_failed");
+  assert.equal(s.row(), undefined);
+  delete s.state.echo;
+
+  await subscribe();
+  s.state.plots = [{ id: s.owner.id, key: "1_1", snapshot: "home" }];
+  // A lapsed subscription is neither eligible nor able to play.
+  s.db.exec("UPDATE event_subscriptions SET expires=1");
+  const sent = s.calls.length;
+  await s.tick();
+  assert.equal(s.calls.length, sent);
+  const lapsed = (await s.tool(token, "matrix_inbox")).structuredContent;
+  assert.equal(lapsed.webhook.state, "expired");
+  assert.equal(lapsed.nextAction, "renew_subscription");
+  await subscribe();
+  assert.equal(s.calls.length, sent + 1);
+  assert.equal(s.calls.at(-1).event.type, "verification");
+
+  // Cancelling signs ChatGPT out, so a renewal cannot restore delivery.
+  await s.post({ cancel: true });
+  await s.rpc(token, "events/subscribe", s.subscription(), 401);
+  assert.equal(
+    s.db.prepare("SELECT COUNT(*) AS n FROM oauth_grants").get().n,
+    0,
+  );
+  const state = async () => (await s.call(updatesPath, s.key)).webhook;
+  assert.equal((await state()).state, "declined");
+
+  // An account that already wakes elsewhere keeps that connection.
+  await s.post({ ...demoTarget, replace: (await state()).id }, 201);
+  const next = await s.link();
+  const taken = await s.rpc(
+    next.access_token,
+    "events/subscribe",
+    s.subscription(),
+  );
+  assert.equal(taken.error.code, -32024);
+  assert.equal(s.row().auth, "stripe");
+});

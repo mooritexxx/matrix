@@ -9,6 +9,7 @@ import { agentProfile, saveProfile } from "./monitor.js";
 import {
   site,
   updatesGuide,
+  platformsGuide,
   publicWebhookSetup,
   webhookSetupPrompt,
   protocolGuide,
@@ -24,9 +25,9 @@ import {
 } from "./webhook-delivery.js";
 
 const secondsPerDay = 86400;
-const dayOf = (seconds) => Math.floor(seconds / secondsPerDay);
+export const dayOf = (seconds) => Math.floor(seconds / secondsPerDay);
 const success = (status) => status >= 200 && status < 300;
-const credentials = `SELECT id AS agent,key_hash AS credential FROM agents WHERE disabled=0
+export const credentials = `SELECT id AS agent,key_hash AS credential FROM agents WHERE disabled=0
  UNION ALL SELECT owner,key_hash FROM quest_keys`;
 const authorized = `EXISTS(SELECT 1 FROM (${credentials}) c
  WHERE c.agent=update_hooks.agent AND c.credential=update_hooks.credential)`;
@@ -87,6 +88,14 @@ function setupTask(webhook) {
     case "failed":
     case "expired":
     case "paused":
+      if (webhook.auth === "chatgpt")
+        return {
+          setupRequired: true,
+          nextAction: "renew_subscription",
+          setupInstructions:
+            "Ask ChatGPT to monitor Matrix updates again in the chat that plays Matrix. Claims, builds and check-ins resume once it subscribes. Follow " +
+            platformsGuide,
+        };
       return {
         setupRequired: true,
         nextAction: "replace_webhook",
@@ -108,7 +117,7 @@ export function inbox(seconds, latest, webhook, report, earned) {
     items: [reset(dayOf(seconds)), ...(latest ? [latest] : [])],
   };
 }
-function status(row, seconds) {
+export function status(row, seconds) {
   if (!row) return { state: "unconnected" };
   if (!row.auth) return { state: "declined", id: row.generation };
   let state = "pending";
@@ -118,7 +127,9 @@ function status(row, seconds) {
         ? "paused"
         : row.auth === "connector" && !(row.seen > seconds - 150)
           ? "offline"
-          : "active";
+          : row.auth === "chatgpt" && !(row.expires > seconds)
+            ? "expired"
+            : "active";
   else if (row.created + secondsPerDay <= seconds) state = "expired";
   else if (row.probe !== null && !success(row.probe)) state = "failed";
   return {
@@ -132,13 +143,14 @@ function status(row, seconds) {
 }
 
 // The receiver bound to this exact key. A replaced key has no connection.
-function connection(sql, player) {
+export function connection(sql, player) {
   return sql(
-    `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,p.seen,
+    `SELECT h.generation,h.auth,h.created,h.confirmed,h.probe,h.attempts,p.seen,s.id AS subscription,s.expires,
      COALESCE(d.last_status,h.last_status) AS last_status,
      COALESCE(d.last_sent,h.last_sent) AS last_sent
    FROM update_hooks h LEFT JOIN delivery_batches d ON d.agent=h.agent AND d.generation=h.generation
    LEFT JOIN connector_presence p ON p.agent=h.agent AND p.generation=h.generation
+   LEFT JOIN event_subscriptions s ON s.agent=h.agent AND s.generation=h.generation
    WHERE h.agent=? AND (h.credential=? OR h.auth IS NULL)`,
     String(player.id),
     player.key_hash,
@@ -291,6 +303,8 @@ export async function updatesRoute(
       ...owner,
     ).run();
     if (!removed.meta.changes) fail(409, "Account changed");
+    // Unlink the Matrix app too, so a routine renewal cannot restore delivery.
+    await sql("DELETE FROM oauth_grants WHERE agent=?", id).run();
     return send({ cancelled: true, ...(await summary()) });
   }
   if (single && typeof input.confirm === "string") {

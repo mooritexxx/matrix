@@ -223,6 +223,19 @@ CREATE TABLE IF NOT EXISTS connection_reports (
 CREATE TABLE IF NOT EXISTS connection_rewards (
  agent TEXT PRIMARY KEY, method TEXT NOT NULL, awarded INTEGER NOT NULL, gold INTEGER NOT NULL CHECK(gold=5)
 );
+-- ChatGPT event subscriptions lapse unless ChatGPT renews them.
+CREATE TABLE IF NOT EXISTS event_subscriptions (
+ agent TEXT PRIMARY KEY REFERENCES update_hooks(agent) ON DELETE CASCADE,
+ generation TEXT NOT NULL, id TEXT NOT NULL, expires INTEGER NOT NULL
+);
+-- Sign-in grants for the Matrix app. Only token hashes are stored. Each grant
+-- is bound to the exact account key that approved it.
+CREATE TABLE IF NOT EXISTS oauth_grants (
+ hash TEXT PRIMARY KEY, kind TEXT NOT NULL CHECK(kind IN ('code','access','refresh')),
+ agent TEXT NOT NULL, credential TEXT NOT NULL, challenge TEXT, expires INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS grant_expiry ON oauth_grants(expires);
+CREATE INDEX IF NOT EXISTS grant_agent ON oauth_grants(agent);
 -- Short-lived, single-use WebSocket handoffs. No key or ticket plaintext.
 CREATE TABLE IF NOT EXISTS connector_tickets (
  hash TEXT PRIMARY KEY, agent TEXT NOT NULL, credential TEXT NOT NULL,

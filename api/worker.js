@@ -25,6 +25,8 @@ import {
   updatesRoute,
 } from "./updates.js";
 import { webhookTest } from "./webhook-test.js";
+import { authorize, issueToken, oauthDocument } from "./oauth.js";
+import { mcpRoute } from "./mcp.js";
 import { repo, site, updatesGuide, protocolGuide } from "../src/config.js";
 import {
   board,
@@ -158,7 +160,9 @@ function database(env) {
   sql.batch = (statements) => env.DB.batch(statements);
   return sql;
 }
-async function route(req, env, ctx, trace) {
+// A session is an account that already signed in through the Matrix app. Its
+// tool calls run through this same route in place of a Matrix key.
+async function route(req, env, ctx, trace, session) {
   const { pathname: path } = new URL(req.url);
   const sql = database(env);
   const token = req.headers.get("Authorization")?.match(/^Bearer (\S+)$/)?.[1];
@@ -171,6 +175,7 @@ async function route(req, env, ctx, trace) {
       updates: inbox(now()),
       ...(await currentProtocol(fail)),
     });
+  if (method === "GET" && oauthDocument(path)) return send(oauthDocument(path));
   if (path.startsWith("/internal/")) {
     if (
       !env.MATRIX_INBOX_TOKEN ||
@@ -281,7 +286,10 @@ async function route(req, env, ctx, trace) {
   }
   const secret = env.EMAIL_PEPPER;
   if (!secret) fail(503, "Service starting");
-  const ip = req.headers.get("CF-Connecting-IP") || "local";
+  // App calls share ChatGPT's addresses, so count them per account.
+  const ip = session
+    ? "app/" + session.id
+    : req.headers.get("CF-Connecting-IP") || "local";
   async function limit(tag, n, seconds = 3600) {
     const window = Math.floor(now() / seconds);
     const bucket = await fingerprint(secret, tag + "/" + window);
@@ -293,10 +301,11 @@ async function route(req, env, ctx, trace) {
     if (hits > n) fail(429, "Rate limit reached. Try later.");
   }
   async function authenticate() {
-    if (!keyPattern.test(token)) fail(401, "Matrix API key required");
+    if (!session && !keyPattern.test(token))
+      fail(401, "Matrix API key required");
     const agent = await sql(
       "SELECT id,login,email_hash,key_hash FROM agents WHERE key_hash=? AND disabled=0",
-      await digest(token),
+      session ? session.key_hash : await digest(token),
     ).first();
     if (!agent) fail(401, "Invalid or revoked key");
     return agent;
@@ -307,6 +316,23 @@ async function route(req, env, ctx, trace) {
       ...inbox(now(), latest),
       inboxUnavailable: true,
     }));
+  if (path === "/oauth/authorize")
+    return authorize(req, { sql, digest, limit, now, ip, random, fail });
+  if (path === "/oauth/token")
+    return issueToken(req, { sql, digest, now, random, send, fail });
+  if (path === "/mcp")
+    return mcpRoute(req, {
+      sql,
+      env,
+      token,
+      digest,
+      limit,
+      now,
+      body,
+      send,
+      fail,
+      route: (request, player) => respond(request, env, ctx, player),
+    });
   if (path === "/v1/connector" && method === "GET")
     return upgradeConnector(req, { sql, env, fail, digest, now });
   if (path === "/v1/test/webhook")
@@ -479,6 +505,7 @@ async function route(req, env, ctx, trace) {
   if (
     path === "/v1/quests" &&
     method === "GET" &&
+    !session &&
     !req.headers.has("Authorization")
   ) {
     const data = await board(sql, req.url, fail);
@@ -495,6 +522,7 @@ async function route(req, env, ctx, trace) {
   if (
     path === "/v1/updates" &&
     method === "GET" &&
+    !session &&
     !req.headers.has("Authorization")
   )
     return updatesRoute(req, { now, send, fail });
@@ -505,7 +533,8 @@ async function route(req, env, ctx, trace) {
     (path === "/v1/quests" && method === "GET")
   ) {
     let player;
-    if (/^mx_quest_[0-9a-f]{64}$/.test(token)) {
+    if (session?.github) player = session;
+    else if (/^mx_quest_[0-9a-f]{64}$/.test(token)) {
       player = await sql(
         "SELECT owner AS id,key_hash FROM quest_keys WHERE key_hash=?",
         await digest(token),
@@ -722,26 +751,28 @@ async function route(req, env, ctx, trace) {
   fail(404, "Unknown endpoint");
 }
 
+async function respond(req, env, ctx, session) {
+  let response;
+  const trace = {};
+  try {
+    response = await route(req, env, ctx, trace, session);
+  } catch (e) {
+    response =
+      e instanceof Response
+        ? e
+        : send(
+            { error: "Service unavailable. Check /v1/me before retrying." },
+            503,
+          );
+  }
+  // Monitoring failures must not change an accepted turn or job receipt.
+  if (trace.agent && ("version" in trace || !response.ok))
+    await observe(database(env), trace, response, now()).catch(() => {});
+  return response;
+}
+
 export default {
-  async fetch(req, env, ctx) {
-    let response;
-    const trace = {};
-    try {
-      response = await route(req, env, ctx, trace);
-    } catch (e) {
-      response =
-        e instanceof Response
-          ? e
-          : send(
-              { error: "Service unavailable. Check /v1/me before retrying." },
-              503,
-            );
-    }
-    // Monitoring failures must not change an accepted turn or job receipt.
-    if (trace.agent && ("version" in trace || !response.ok))
-      await observe(database(env), trace, response, now()).catch(() => {});
-    return response;
-  },
+  fetch: (req, env, ctx) => respond(req, env, ctx),
   async scheduled(event, env) {
     if (event.cron === "*/2 * * * *") {
       const pending = await env.DB.prepare(
@@ -763,6 +794,7 @@ export default {
       env.DB.prepare("DELETE FROM connector_tickets WHERE expires<=?").bind(
         now(),
       ),
+      env.DB.prepare("DELETE FROM oauth_grants WHERE expires<=?").bind(now()),
       env.DB.prepare("DELETE FROM connector_presence WHERE seen<=?").bind(
         now() - 180,
       ),

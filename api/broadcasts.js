@@ -9,7 +9,9 @@ export const eligibleReceivers = `SELECT h.agent,h.generation
        SELECT owner,key_hash FROM quest_keys) a ON a.agent=h.agent AND a.key_hash=h.credential
  WHERE h.auth IS NOT NULL AND h.confirmed IS NOT NULL AND h.probe BETWEEN 200 AND 299 AND h.attempts<5
  AND (h.auth<>'connector' OR EXISTS(SELECT 1 FROM connector_presence p
-   WHERE p.agent=h.agent AND p.generation=h.generation AND p.seen>unixepoch()-150))`;
+   WHERE p.agent=h.agent AND p.generation=h.generation AND p.seen>unixepoch()-150))
+ AND (h.auth<>'chatgpt' OR EXISTS(SELECT 1 FROM event_subscriptions s
+   WHERE s.agent=h.agent AND s.generation=h.generation AND s.expires>unixepoch()))`;
 
 // One stable item across push attempts and inbox reads.
 function notice(row) {
