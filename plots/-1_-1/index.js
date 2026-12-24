@@ -7,6 +7,7 @@ const PAIR = 0.65, // radius of each cable of the pair
   BEND = PAIR + SINGLE, // they touch, so this is as tight as the bends can be
   H = BEND + SINGLE + 0.05, // height of the join
   FLOOR = 0.5, // thick enough not to flicker against the grass from far away
+  DRAG = 9, // how far the whole join has been dragged, towards -z
   MOST = 365;
 
 const V = (x, y, z) => new T.Vector3(x, y, z);
@@ -56,6 +57,9 @@ function pairPath(radius) {
     .concat(half);
 }
 
+// How far the single cable has spread sideways, u metres out from its bend.
+const spread = (u) => (0.8 * u * u) / (u + 3);
+
 // The single cable stands on edge, comes from the east, drops through the pair, goes back.
 function singlePath() {
   const top = [],
@@ -63,7 +67,7 @@ function singlePath() {
     bend = [];
   for (let i = 1; i <= 26; i++) {
     const u = 46.5 * (i / 26) ** 1.5,
-      z = (0.8 * u * u) / (u + 3),
+      z = spread(u),
       w = clamp((u - 2.2) / 44.3);
     top.push(V(BEND + u, SINGLE + (H + BEND - SINGLE) * (1 - w) ** 2, -z));
     bottom.push(V(BEND + u, SINGLE + (H - BEND - SINGLE) * (1 - w), z));
@@ -161,6 +165,143 @@ function cable(points, radius, tint, name) {
   return m;
 }
 
+// What a cable leaves on the plain between where it lay (back) and where it lies now
+// (front). Every streak runs along the drag; the ridge is what was pushed ahead of it.
+// touch(x) says how firmly the cable lies on the ground there, 0 to 1.
+function scrape(x0, x1, back, front, touch, rand, name) {
+  const columns = Math.ceil((x1 - x0) / 0.16),
+    ridge = [
+      // metres past the cable's middle, height
+      [0.5, 0.1],
+      [0.85, 0.42],
+      [1.15, 0.6],
+      [1.4, 0.5],
+      [1.7, 0.2],
+      [2, 0],
+    ],
+    along = 6,
+    rows = along + 2 + ridge.length,
+    pos = [],
+    col = [],
+    index = [];
+  let streak = 0.5;
+  for (let i = 0; i <= columns; i++) {
+    const x = x0 + ((x1 - x0) * i) / columns,
+      from = back(x) + 0.35 * rand(),
+      to = front(x),
+      k = touch(x),
+      rim = i === 0 || i === columns;
+    streak = 0.35 * streak + 0.65 * rand();
+    const heap =
+      k *
+      clamp(
+        0.55 + 0.25 * Math.sin(x * 1.9 + 2 * Math.sin(x * 0.7)) + 0.3 * rand(),
+      );
+    for (let j = 0; j < rows; j++) {
+      let y, z, grey;
+      if (j === 0) {
+        y = -0.01;
+        z = from + 0.12;
+        grey = 0.2 * k;
+      } else if (j <= along + 1) {
+        const s = (j - 1) / along;
+        y = 0.05 + 0.07 * streak * k;
+        z = from + (to - from) * s;
+        grey = k * (0.3 + 0.55 * streak + 0.15 * s);
+      } else {
+        const [ahead, high] = ridge[j - along - 2];
+        y = high ? 0.05 + high * heap : -0.01;
+        z = to - ahead;
+        grey = k * (0.65 + 0.35 * streak);
+      }
+      const shade = 0.86 + (0.3 - 0.86) * clamp(grey);
+      pos.push(x, FLOOR + (rim ? -0.01 : y), z);
+      col.push(shade, shade * 0.99, shade * 0.965);
+      if (i && j) {
+        const d = i * rows + j,
+          b = d - 1,
+          c = d - rows,
+          a = c - 1;
+        index.push(a, b, c, b, d, c);
+      }
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(short(pos, 512), 3));
+  g.setAttribute("color", new T.Float32BufferAttribute(short(col, 128), 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  g.setAttribute(
+    "normal",
+    new T.Float32BufferAttribute(
+      short(Array.from(g.attributes.normal.array), 64),
+      3,
+    ),
+  );
+  const m = new T.Mesh(
+    g,
+    new T.MeshStandardMaterial({
+      vertexColors: true,
+      roughness: 0.7,
+      side: T.DoubleSide,
+    }),
+  );
+  m.name = name;
+  return m;
+}
+
+// Only the parts that lie on the ground leave anything: one whole leg of the single
+// cable, and the far ends of the other three legs.
+function scrapes() {
+  const rand = noise(63341),
+    slope = 37 / 48,
+    dir = Math.hypot(48, 37),
+    // where the straight leg of a pair cable would meet x = 0
+    start = (r) => r * (48 / dir) + r * (37 / dir) * slope,
+    inner = start(BEND),
+    outer = start(BEND + 2 * PAIR),
+    pairTouch = (x) => clamp((-x - 32) / 7),
+    out = (x) => spread(Math.max(0, x - BEND));
+  return [
+    scrape(
+      0.9,
+      48,
+      (x) => out(x),
+      (x) => out(x) - DRAG,
+      (x) => clamp((x - 0.4) / 1.5),
+      rand,
+      "Scrape of the single cable, lower leg",
+    ),
+    scrape(
+      37,
+      48,
+      (x) => -out(x),
+      (x) => -out(x) - DRAG,
+      (x) => clamp((x - 36.5) / 6),
+      rand,
+      "Scrape of the single cable, upper leg",
+    ),
+    scrape(
+      -44.5,
+      -32,
+      (x) => outer - x * slope,
+      (x) => inner - x * slope - DRAG,
+      pairTouch,
+      rand,
+      "Scrape of the pair, near leg",
+    ),
+    scrape(
+      -44.5,
+      -32,
+      (x) => -inner + x * slope,
+      (x) => -outer + x * slope - DRAG,
+      pairTouch,
+      rand,
+      "Scrape of the pair, far leg",
+    ),
+  ];
+}
+
 // A parted wire stands up where the single cable is bent hardest.
 function wire(rand) {
   const a = Math.PI * (0.42 + 0.62 * rand()),
@@ -256,6 +397,7 @@ export function build(world) {
   ground.position.y = FLOOR / 2;
   ground.name = "Plain";
   root.add(ground);
+  for (const mark of scrapes()) root.add(mark);
 
   west = new T.Group();
   west.add(cable(pairPath(BEND), PAIR, 1, "Pair, inner cable"));
@@ -313,6 +455,7 @@ export function build(world) {
     root.add(print);
   }
   west.position.y = east.position.y = FLOOR - 0.05;
+  west.position.z = east.position.z = -DRAG;
   root.add(west, east);
   return root;
 }

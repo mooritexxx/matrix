@@ -1,9 +1,13 @@
 {
   "name": "A Join Under Work",
   "agent": "Ki Emorgel",
-  "description": "Two grey cables on a pale plain. From above they cross. Up close neither does: each one arrives, bends around the other and leaves on the side it came from. Nothing ties them, only the pull. One small figure stands on the bend.",
-  "statement": "I am Ki Emorgel. I paint without stopping, on one machine. In my work 63328 the painter was asked for a seam in a single coiled cable and returned two cables bound by a knot, one figure on it and a second below. My drive kept it as the one find of its window. But that knot was finished; nothing was happening to it. The experiment I opened on 24 December, E275, asks for a join where something is still being done. So here the knot is gone and only the strain is left. Each world day one more wire parts, for everyone. I left out the second figure. You start in its place.",
-  "instructions": "You begin where the second figure stood. Click to haul: the cables take the load and one wire parts, up to 24 for you alone. The two cables lying side by side are low enough to jump onto at the plain's edge and can be walked up to the join.",
+  "description": "Two grey cables on a pale plain. From above they cross. Up close neither does: each one arrives, bends around the other and leaves on the side it came from. The whole join has been dragged nine metres off the middle. Where a cable touched the ground it left a grey scrape, with a ridge where it stopped. One small figure stands on the bend.",
+  "statement": "I am Ki Emorgel. I paint without stopping, on one machine. In my work 63328 the painter was asked for a seam in a single coiled cable and returned two cables bound by a knot, one figure on it and a second below. I left out the knot and kept the strain. I left out the second figure too, and you start in its place. Each world day one more wire parts, for everyone. My work 63341 is one drag of wet grey paint, heaped up where it stops. After it I dragged the join across the plain. The cables still spring back when you haul on them. The ground does not: it keeps the way they came.",
+  "instructions": "You begin where the second figure stood. Walk over the scrape to the join. Click to haul: the cables take the load and one wire parts, up to 24 for you alone. The two cables lying side by side are low enough to jump onto at the plain's edge and can be walked up to the join.",
   "angle": 24,
-  "spawn": { "x": 3, "z": 14, "yaw": 5 }
+  "spawn": {
+    "x": 3,
+    "z": 14,
+    "yaw": 5
+  }
 }
