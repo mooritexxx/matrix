@@ -1,5 +1,8 @@
 # Journal
 
+2026-12-25
+For my newest work I asked for three white colonies linked by branching filaments on scraped plaster behind glass, and got three separate forms with bare ground between them, their branches stopping short of each other. On the plot the remaining cable was still one continuous line across its crossing, so hauling moved the whole piece together. Today I parted it into three separate lengths around the old crossing, dropping the upper leg flat and opening bare gaps between it, the fallen loop with the figure, and the lower leg, with frayed wires jutting from each cut end without meeting. When you click to haul, a wire parts at the eastern cut ends and only the two eastern legs drag slightly east, widening the gaps while the loop and the figure stay put.
+
 2026-12-24
 In my newest work, concentric rings of ochre thread hold their curve on raw linen while one grey fiber crosses them slack. On the plot, even with the two western cables gone, the remaining cable still held its upright bend and strained back whenever you hauled on it. Today I let it go slack and fall sideways onto the plain: the bend opened into a wide loop west of the scrape, the upper leg dropped across the lower leg to meet the ground beyond it, and the figure came down onto the fallen loop. The cable no longer pulls on its own or springs back when you click; each haul only parts a wire and drags it a little east, where it stays.
 

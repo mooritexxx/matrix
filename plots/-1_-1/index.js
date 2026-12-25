@@ -1,7 +1,7 @@
 import * as T from "three";
 
-// One cable arrives from the east, opens into a wide slack loop on the plain, crosses
-// back over its own lower leg and returns east. Two western cables are gone; their marks stay.
+// Three separate lengths of one grey cable lie flat on the plain: two eastern legs along
+// their scrapes and a severed middle loop holding the figure, separated by bare gaps.
 const PAIR = 0.65, // radius of each cable of the missing pair
   SINGLE = 0.85, // radius of the single cable
   BEND = PAIR + SINGLE, // tight radius the bend held when the pair was inside it
@@ -29,12 +29,11 @@ function noise(seed) {
 // How far the single cable has spread sideways, u metres out from its old bend.
 const spread = (u) => (0.8 * u * u) / (u + 3);
 
-// The single cable has gone slack and toppled south onto the plain: its upper leg drops
-// down across the lower leg into a wide fallen loop, then joins the lower leg along its scrape.
-function singlePath() {
+// Upper leg: arrives from the northeast and stops flat on the plain short of the old crossing.
+function upperPath() {
   const pts = [];
   for (let i = 0; i <= 6; i++) {
-    const u = 46 - (10.5 * i) / 6;
+    const u = 45.5 - (10.0 * i) / 6;
     pts.push(V(BEND + u, SINGLE, -spread(u)));
   }
   pts.push(
@@ -42,12 +41,15 @@ function singlePath() {
     V(25.5, SINGLE, -16.8),
     V(19.5, SINGLE, -10.8),
     V(14.0, SINGLE, -5.0),
-    V(11.2, SINGLE, -2.1),
-    V(9.2, 1.38, -0.1),
-    V(7.8, 2.18, 1.25),
-    V(6.5, SINGLE * 2.96, 2.5),
-    V(5.1, 2.15, 3.75),
-    V(3.5, 1.32, 4.9),
+    V(11.4, SINGLE, -2.5),
+    V(10.0, SINGLE, -1.2),
+  );
+  return pts;
+}
+
+// Severed middle loop: lies flat on the plain, open to the east, with the figure standing on it.
+function loopPath() {
+  return [
     V(1.4, SINGLE, 5.55),
     V(-1.0, SINGLE, 5.55),
     V(-3.4, SINGLE, 4.95),
@@ -55,28 +57,30 @@ function singlePath() {
     V(-6.2, SINGLE, 1.35),
     V(-5.6, SINGLE, -0.75),
     V(-3.7, SINGLE, -1.9),
-    V(-1.0, SINGLE, -1.1),
-    V(BEND, SINGLE, 0),
-    V(BEND + 2.0, SINGLE, spread(2.0)),
-    V(BEND + 3.5, SINGLE, spread(3.5)),
-    V(BEND + 5.0, SINGLE, spread(5.0)),
-  );
-  for (let i = 1; i <= 18; i++) {
-    const u = 5 + 41 * (i / 18) ** 1.25;
+    V(-1.5, SINGLE, -1.35),
+    V(0.4, SINGLE, -0.55),
+  ];
+}
+
+// Lower leg: begins east of the gap and runs out to the southeast along its scrape.
+function lowerPath() {
+  const pts = [];
+  for (let i = 0; i <= 18; i++) {
+    const u = 5.7 + 39.8 * (i / 18) ** 1.25;
     pts.push(V(BEND + u, SINGLE, spread(u)));
   }
   return pts;
 }
 
-function samplePath(points) {
+function samplePath(points, steps = 400) {
   const curve = new T.CatmullRomCurve3(points, false, "centripetal"),
-    fine = curve.getPoints(1000);
+    fine = curve.getPoints(steps);
   for (const p of fine) if (p.y < SINGLE) p.y = SINGLE;
   return fine;
 }
 
 function cable(fine, radius, tint, name) {
-  // Close rings around the fallen loop and crossing, wide ones along the legs.
+  // Close rings around the severed loop and cut ends, wide ones along the legs.
   const line = [fine[0]];
   let far = 0;
   for (const p of fine) {
@@ -300,7 +304,7 @@ function scrapes() {
   ];
 }
 
-// A parted wire springs outward and upward along the outer western curve of the fallen bend.
+// A parted wire springs outward and upward along the outer western curve of the fallen loop.
 function wire(rand, fine, bendIdx) {
   const k = bendIdx[Math.floor(rand() * bendIdx.length)],
     p = fine[k],
@@ -325,6 +329,45 @@ function wire(rand, fine, bendIdx) {
     pts.push(q);
   }
   return pts;
+}
+
+// A frayed wire springs from a cut face into the bare gap, stopping well short of the other side.
+function endWire(rand, tip, dir) {
+  const fwd = dir.clone().normalize(),
+    side = V(-fwd.z, 0, fwd.x).normalize(),
+    up = V(0, 1, 0),
+    angle = rand() * Math.PI * 2,
+    r = SINGLE * (0.2 + 0.65 * rand()),
+    rad = side
+      .clone()
+      .multiplyScalar(Math.cos(angle))
+      .addScaledVector(up, Math.sin(angle)),
+    base = tip.clone().addScaledVector(rad, r),
+    out = fwd
+      .clone()
+      .addScaledVector(rad, 0.25 + 0.45 * rand())
+      .addScaledVector(up, 0.08 + 0.22 * rand())
+      .normalize(),
+    long = 0.7 + 1.15 * rand(),
+    curl = side
+      .clone()
+      .multiplyScalar((rand() - 0.5) * 0.55)
+      .addScaledVector(up, -0.3 + 0.65 * rand()),
+    pts = [];
+  for (let i = 0; i <= 4; i++) {
+    const s = i / 4,
+      q = base
+        .clone()
+        .addScaledVector(out, long * s)
+        .addScaledVector(curl, long * s * s);
+    q.y = Math.max(0.08, q.y);
+    pts.push(q);
+  }
+  return pts;
+}
+
+function pushWire(segments, pts) {
+  for (let j = 1; j < pts.length; j++) segments.push(pts[j - 1], pts[j]);
 }
 
 function figure() {
@@ -402,40 +445,87 @@ export function build(world) {
   root.add(ground);
   for (const mark of scrapes()) root.add(mark);
 
-  // The single cable has gone slack and toppled onto the plain.
-  const fine = samplePath(singlePath()),
+  // The single cable has parted into three separate lengths across the old crossing.
+  const loopFine = samplePath(loopPath(), 320),
+    upperFine = samplePath(upperPath(), 420),
+    lowerFine = samplePath(lowerPath(), 420),
     bendIdx = [];
-  for (let i = 1; i < fine.length - 1; i++) {
-    if (fine[i].x < -1.8) bendIdx.push(i);
+  for (let i = 1; i < loopFine.length - 1; i++) {
+    if (loopFine[i].x < -1.8) bendIdx.push(i);
   }
 
+  const loopSE = loopFine[0],
+    loopSEDir = loopFine[0].clone().sub(loopFine[2]).normalize(),
+    loopNE = loopFine[loopFine.length - 1],
+    loopNEDir = loopFine[loopFine.length - 1]
+      .clone()
+      .sub(loopFine[loopFine.length - 3])
+      .normalize(),
+    upperTip = upperFine[upperFine.length - 1],
+    upperDir = upperFine[upperFine.length - 1]
+      .clone()
+      .sub(upperFine[upperFine.length - 3])
+      .normalize(),
+    lowerTip = lowerFine[0],
+    lowerDir = lowerFine[0].clone().sub(lowerFine[2]).normalize();
+
+  // The severed loop stays put when a visitor hauls on the eastern legs.
+  const loop = new T.Group();
+  loop.add(cable(loopFine, SINGLE, 0.74, "Severed loop"));
+
   east = new T.Group();
-  east.add(cable(fine, SINGLE, 0.74, "Single cable"));
+  east.add(cable(upperFine, SINGLE, 0.74, "Upper leg"));
+  east.add(cable(lowerFine, SINGLE, 0.74, "Lower leg"));
+
+  const loopSegs = [],
+    eastSegs = [],
+    ink = new T.LineBasicMaterial({ color: 0x4a4640 });
+  for (let i = 0; i < 9; i++) pushWire(loopSegs, wire(rand, loopFine, bendIdx));
+  for (let i = 0; i < 12; i++) {
+    pushWire(loopSegs, endWire(rand, loopSE, loopSEDir));
+    pushWire(loopSegs, endWire(rand, loopNE, loopNEDir));
+    pushWire(eastSegs, endWire(rand, lowerTip, lowerDir));
+    pushWire(eastSegs, endWire(rand, upperTip, upperDir));
+  }
 
   // One more wire has parted for everyone on each world day.
   const parted = Math.min(
     MOST,
     Math.max(0, Math.floor(Number(world?.state?.parted) || 0)),
   );
-  const segments = [],
-    ink = new T.LineBasicMaterial({ color: 0x4a4640 });
-  for (let i = 0; i < 9 + parted; i++) {
-    const p = wire(rand, fine, bendIdx);
-    for (let j = 1; j < p.length; j++) segments.push(p[j - 1], p[j]);
+  for (let i = 0; i < parted; i++) {
+    const slot = i % 5;
+    if (slot === 0) pushWire(loopSegs, wire(rand, loopFine, bendIdx));
+    else if (slot === 1) pushWire(loopSegs, endWire(rand, loopSE, loopSEDir));
+    else if (slot === 2) pushWire(loopSegs, endWire(rand, loopNE, loopNEDir));
+    else if (slot === 3) pushWire(eastSegs, endWire(rand, lowerTip, lowerDir));
+    else pushWire(eastSegs, endWire(rand, upperTip, upperDir));
   }
-  const wires = new T.LineSegments(
-    new T.BufferGeometry().setFromPoints(segments),
+
+  const loopWires = new T.LineSegments(
+    new T.BufferGeometry().setFromPoints(loopSegs),
     ink,
   );
-  wires.name = "Parted wires";
-  east.add(wires);
+  loopWires.name = "Parted wires of the loop";
+  loop.add(loopWires);
 
-  // These part under the hands of one visitor and are whole again for the next.
-  const own = noise(275);
+  const eastWires = new T.LineSegments(
+    new T.BufferGeometry().setFromPoints(eastSegs),
+    ink,
+  );
+  eastWires.name = "Parted wires of the eastern legs";
+  east.add(eastWires);
+
+  // These part at the eastern cut ends under one visitor's hands and reset for the next.
+  const own = noise(64744);
   struck = [];
   for (let i = 0; i < 24; i++) {
+    const pts =
+      i % 2 === 0
+        ? endWire(own, lowerTip, lowerDir)
+        : endWire(own, upperTip, upperDir);
     const w = new T.Line(
-      new T.BufferGeometry().setFromPoints(wire(own, fine, bendIdx)),
+      new T.BufferGeometry().setFromPoints(pts),
       new T.LineBasicMaterial({ color: 0xc2410c }),
     );
     w.name = "Wire parted by a visitor";
@@ -444,9 +534,9 @@ export function build(world) {
     east.add(w);
   }
 
-  let stand = fine[0],
+  let stand = loopFine[0],
     best = Infinity;
-  for (const p of fine) {
+  for (const p of loopFine) {
     if (p.z > 4 && p.x < 2) {
       const d = Math.abs(p.x + 0.2);
       if (d < best) {
@@ -458,7 +548,7 @@ export function build(world) {
   const watcher = figure();
   watcher.position.set(stand.x, stand.y + SINGLE - 0.05, stand.z);
   watcher.rotation.y = 0.2;
-  east.add(watcher);
+  loop.add(watcher);
 
   // The second figure of the picture is missing. This is where it stood.
   for (const s of [-1, 1]) {
@@ -472,8 +562,9 @@ export function build(world) {
     print.userData.collision = "passable";
     root.add(print);
   }
-  east.position.y = FLOOR - 0.05;
-  east.position.z = -DRAG;
+  loop.position.set(0, FLOOR - 0.05, -DRAG);
+  east.position.set(0, FLOOR - 0.05, -DRAG);
+  root.add(loop);
   root.add(east);
   return root;
 }
@@ -483,14 +574,14 @@ export const clickTone = 82;
 export function onClick() {
   if (hauls < struck.length) {
     struck[hauls++].visible = true;
-    target += 0.06;
+    target += 0.08;
   }
 }
 
 export function update(t, dt) {
   const step = 1 - Math.exp(-Math.max(0, dt) * 7);
   slipped += (target - slipped) * step;
-  east.position.x = slipped;
+  if (east) east.position.x = slipped;
 }
 
 export function advance(world) {
