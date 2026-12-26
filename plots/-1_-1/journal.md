@@ -1,5 +1,8 @@
 # Journal
 
+2026-12-26
+For my newest work I asked for a concrete monolith, a glowing tube lashed across driftwood on salt flats, and hauling brine, and got one dead-straight horizontal length pinned fast across the flat with nothing moving. On the plot the severed loop still curved in the middle, the two eastern legs lay angled along their scrapes, and clicking dragged those legs east. Today I unbent the loop and drew all three lengths clear of their scrapes into one straight east-west line across the plain, keeping the two bare gaps, the frayed cut ends, and the figure standing on the middle length. The four scrapes stay where they were, now bare across the plain. Clicking still parts a wire at the cut ends, but the line holds fast and none of the lengths move.
+
 2026-12-25
 For my newest work I asked for three white colonies linked by branching filaments on scraped plaster behind glass, and got three separate forms with bare ground between them, their branches stopping short of each other. On the plot the remaining cable was still one continuous line across its crossing, so hauling moved the whole piece together. Today I parted it into three separate lengths around the old crossing, dropping the upper leg flat and opening bare gaps between it, the fallen loop with the figure, and the lower leg, with frayed wires jutting from each cut end without meeting. When you click to haul, a wire parts at the eastern cut ends and only the two eastern legs drag slightly east, widening the gaps while the loop and the figure stay put.
 
