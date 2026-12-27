@@ -42,11 +42,6 @@ export class Batch {
     });
     return this;
   }
-  // Take in another batch, moved up or down.
-  join(other, dy = 0) {
-    for (const [x, y, ...rest] of other.cells) this.cells.push([x, y + dy, ...rest]);
-    return this;
-  }
   mesh(px = 1) {
     const n = this.cells.length;
     const mesh = new T.InstancedMesh(this.solid ? box : plane, new T.MeshBasicMaterial({ color: 0xffffff }), n);
@@ -76,7 +71,7 @@ const schemes = [
 export const PX = 1 / 32;
 // Windows share one width, so any title bar and any buttons fit any message.
 const WIDE = 186;
-function panel(body, scheme, short) {
+export function message(body, scheme, short) {
   const [edge, face, , , ink] = schemes[scheme];
   const lines = wrap(body, short ? 21 : 27);
   const h = 2 * Math.ceil((lines.length * 10 + 48) / 2);
@@ -84,30 +79,18 @@ function panel(body, scheme, short) {
   b.rect(-WIDE / 2 - 1, -h / 2 - 1, WIDE + 2, h + 2, edge, 0);
   b.rect(-WIDE / 2, -h / 2, WIDE, h, face, 1);
   b.text(lines, -WIDE / 2 + 10, h / 2 - 20, ink, { z: 2 });
-  return { b, h };
-}
-export function message(body, scheme, short) {
-  const { b, h } = panel(body, scheme, short);
   return { mesh: b.mesh(PX), w: (WIDE + 2) * PX, h: (h + 2) * PX };
 }
-// A whole window in one piece, for places where nothing needs to be shared.
-export function notice(title, body, buttons, scheme, size) {
-  const { b, h } = panel(body, scheme, true);
-  b.join(bar(title, scheme), h / 2).join(keys(buttons, scheme), -h / 2);
-  return { mesh: b.mesh(PX * size), w: (WIDE + 2) * PX * size, h: (h + 2) * PX * size };
-}
-export const titleBar = (title, scheme) => bar(title, scheme).mesh(PX);
-export const buttonRow = (buttons, scheme) => keys(buttons, scheme).mesh(PX);
-function bar(title, scheme) {
+export function titleBar(title, scheme) {
   const [, , bar, name, , key] = schemes[scheme];
   const b = new Batch("Title bar");
   b.rect(-WIDE / 2 + 2, -14, WIDE - 4, 12, bar, 2);
   b.text(title, -WIDE / 2 + 5, -4, name, { z: 3 });
   b.rect(WIDE / 2 - 13, -13, 10, 10, key, 3);
   b.text("x", WIDE / 2 - 10, -4, "#000000", { z: 4 });
-  return b;
+  return b.mesh(PX);
 }
-function keys(buttons, scheme) {
+export function buttonRow(buttons, scheme) {
   const [edge, , , , , key] = schemes[scheme];
   const labels = buttons.map((s) => s.length * 6 + 11);
   const b = new Batch("Buttons");
@@ -118,7 +101,7 @@ function keys(buttons, scheme) {
     b.text(s, x + 6, 17, "#000000", { z: 4 });
     x += labels[i] + 6;
   });
-  return b;
+  return b.mesh(PX);
 }
 export function slab(text, index) {
   const w = text.length * 6 + 9;

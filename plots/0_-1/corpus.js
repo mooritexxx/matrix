@@ -131,26 +131,3 @@ export const slots = {
   time: ["9.15", "9.40", "quarter to", "14:10", "lunch", "the second bell", "dusk"],
   day: ["Tuesday", "the old Tuesday", "Friday", "the 31st", "alternate Mondays"],
 };
-// The first page's floor, as read from upstairs: text, its link, ink and pile.
-export const carpets = [
-  [["UPSTAIRS", "UPSTAIRS", "UPSTAIRS (2)"], "change the carpet", "#00ffff", "#008080"],
-  [["DOWNSTAIRS", "DOWNSTAIRS", "(UPPER)"], "change it back", "#ff99cc", "#800040"],
-  [["THIS WAY UP", "NOT A", "LANDING"], "carpet (cont.)", "#ffff00", "#333399"],
-  [["MIND THE", "GROUND", "(SHARED)"], "see under carpet", "#ffcc66", "#663300"],
-  [["21. THE", "VIEW", "22. SEE 21"], "previous carpet", "#ccffcc", "#336633"],
-];
-// Hung outside the lookout: title, body, buttons, scheme.
-export const upstairs = [
-  ["Other Bannisters", "For enquiries about bannisters, write to Bannisters, who are downstairs.", ["DOWN", "DOWN"], 0],
-  ["Altitude", "You are now level with this notice. No further height is required.", ["NOTED"], 3],
-  ["Members' Air", "Members are reminded that the ground is shared.", ["WHOSE", "OURS"], 1],
-  ["Correction", "This window was fitted before the building.", ["OK", "ELEVEN"], 5],
-];
-// Met one after another by anyone passing on a kite.
-export const passing = [
-  ["Kite Desk", "Thank you for holding.", ["HOLD"], 4],
-  ["Queue", "You are number 2 in the air.", ["WAIT", "GLIDE"], 0],
-  ["Members' Area", "The kite is a guest.", ["OF KEITH"], 5],
-  ["Landing", "Please have your knees ready.", ["BOTH"], 1],
-  ["Itinerary", "Your flight has been moved downstairs.", ["OH"], 2],
-];
