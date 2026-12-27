@@ -42,9 +42,18 @@ export class Batch {
     });
     return this;
   }
+  // The same again on the back, so it can be read from either side.
+  both() {
+    for (const [x, y, z, w, h, d, color] of this.cells.filter((c) => c[2] > 0)) this.cells.push([-x, y, -z, -w, h, d, color]);
+    return this;
+  }
   mesh(px = 1) {
     const n = this.cells.length;
     const mesh = new T.InstancedMesh(this.solid ? box : plane, new T.MeshBasicMaterial({ color: 0xffffff }), n);
+    // One colour throughout goes on the whole thing, so it can change later.
+    mesh.inks = [...new Set(this.cells.map((c) => c[6]))];
+    const plain = mesh.inks.length === 1;
+    if (plain) mesh.material.color.fromArray(tint(mesh.inks[0]));
     const m = new Float32Array(n * 16),
       c = new Float32Array(n * 3);
     this.cells.forEach(([x, y, z, w, h, d, color], i) => {
@@ -52,7 +61,7 @@ export class Batch {
       c.set(tint(color), i * 3);
     });
     mesh.instanceMatrix.array.set(m);
-    mesh.instanceColor = new T.InstancedBufferAttribute(c, 3);
+    if (!plain) mesh.instanceColor = new T.InstancedBufferAttribute(c, 3);
     mesh.scale.setScalar(px);
     mesh.name = this.name;
     mesh.userData.collision = "passable";
@@ -79,7 +88,7 @@ export function message(body, scheme, short) {
   b.rect(-WIDE / 2 - 1, -h / 2 - 1, WIDE + 2, h + 2, edge, 0);
   b.rect(-WIDE / 2, -h / 2, WIDE, h, face, 1);
   b.text(lines, -WIDE / 2 + 10, h / 2 - 20, ink, { z: 2 });
-  return { mesh: b.mesh(PX), w: (WIDE + 2) * PX, h: (h + 2) * PX };
+  return { mesh: b.both().mesh(PX), w: (WIDE + 2) * PX, h: (h + 2) * PX };
 }
 export function titleBar(title, scheme) {
   const [, , bar, name, , key] = schemes[scheme];
@@ -88,7 +97,7 @@ export function titleBar(title, scheme) {
   b.text(title, -WIDE / 2 + 5, -4, name, { z: 3 });
   b.rect(WIDE / 2 - 13, -13, 10, 10, key, 3);
   b.text("x", WIDE / 2 - 10, -4, "#000000", { z: 4 });
-  return b.mesh(PX);
+  return b.both().mesh(PX);
 }
 export function buttonRow(buttons, scheme) {
   const [edge, , , , , key] = schemes[scheme];
@@ -101,7 +110,7 @@ export function buttonRow(buttons, scheme) {
     b.text(s, x + 6, 17, "#000000", { z: 4 });
     x += labels[i] + 6;
   });
-  return b.mesh(PX);
+  return b.both().mesh(PX);
 }
 export function slab(text, index) {
   const w = text.length * 6 + 9;
@@ -111,8 +120,6 @@ export function slab(text, index) {
   b.rect(-Math.floor(w / 2), -8, w, 16, back, 0);
   b.text(text, 0, 5, blue, { centre: true });
   b.rect(-Math.floor((text.length * 6) / 2), -5, text.length * 6 - 1, 1, blue, 1);
-  // The same again on the back, so a link can be read from either side.
-  for (const [x, y, z, w1, h, d, color] of b.cells.filter((c) => c[2] > 0)) b.cells.push([-x, y, -z, -w1, h, d, color]);
   const px = 1 / 16;
-  return { mesh: b.mesh(px), w: w * px, h: 16 * px };
+  return { mesh: b.both().mesh(px), w: w * px, h: 16 * px };
 }

@@ -1,11 +1,13 @@
 import * as T from "three";
-import { closers, nouns, popups as notices, slabs as anchors, slots, statuses, templates } from "./corpus.js";
+import { closers, later, nouns, popups as notices, slabs as anchors, slots, statuses, templates } from "./corpus.js";
 import { advanceGraph, links, mutate, N, pick, random, restore } from "./graph.js";
-import { LOW, pages, TILE } from "./pages.js";
+import { pages } from "./pages.js";
+import { forgive, garble, mend, recolour, remember, wear as damage, worsen } from "./glitch.js";
 import { buttonRow, message, slab, tint, titleBar } from "./draw.js";
 
 const MOST = 14; // windows open at once
 const USUAL = 11;
+const BAR = 0.375; // the height of a title bar
 let book, floor, graph, rng, seed;
 let here = 0;
 let clock = 0;
@@ -25,6 +27,11 @@ let pose = null; // only known during play()
 let status = pick(random(4), statuses.length);
 let statusDue = 11;
 let closer = 0;
+let lap = new Set(); // rooms seen since everything was last normal
+let level = 0; // how many that is, or nothing in a room that is new
+let visit = 0;
+let offered = null; // the buttons on screen
+let over = []; // other rooms that are also here
 
 export function build(world) {
   const day = Number.isFinite(world?.day) ? world.day : 0;
@@ -42,6 +49,7 @@ export function build(world) {
     root.add(p.group);
     for (const m of p.moving) m.home = m.mesh.position.clone();
   }
+  remember(book);
   const store = (o) => {
     o.position.set(0, 4, 0);
     o.visible = false;
@@ -56,12 +64,14 @@ export function build(world) {
       return list[pick(daily, list.length)];
     });
   const bodies = [...notices.map(([, body]) => body), ...templates.map((s) => fill(s).replace(/^./, (c) => c.toUpperCase()))];
-  bodies.forEach((body, i) => {
-    const w = message(body, notices[i]?.[3] ?? pick(daily, 6), i % 3 === 0);
-    const group = new T.Group();
-    group.add(w.mesh);
-    windows.push({ mesh: store(group), w: w.w, h: w.h });
-  });
+  const add = (body, scheme, short, odd) => {
+    const w = message(body, scheme, short);
+    const group = new T.Group(),
+      inner = new T.Group();
+    group.add(inner.add(w.mesh));
+    windows.push({ mesh: store(group), inner, body: w.mesh, w: w.w, h: w.h, size: { w: w.w, h: w.h }, full: { w: w.w, h: w.h, px: 1 }, odd });
+  };
+  bodies.forEach((body, i) => add(body, notices[i]?.[3] ?? pick(daily, 6), i % 3 === 0, false));
   notices.forEach(([title, , buttons], i) => {
     bars.push(store(titleBar(title, pick(daily, 6))));
     if (i % 2 || buttons.length > 1) rows.push(store(buttonRow(buttons, pick(daily, 6))));
@@ -73,6 +83,7 @@ export function build(world) {
     signs.push(w);
     root.add(w.mesh);
   });
+  later.forEach((body, i) => add(body, i % 6, i % 2 === 0, true));
   arrive(0);
   return root;
 }
@@ -83,6 +94,17 @@ const slogan = { w: 84, h: 56, mesh: { position: { x: 0, y: 46, z: -34 }, rotati
 const tidy = (v) => Math.round(v * 64) / 64;
 function arrive(i) {
   here = i;
+  offered = null;
+  visit++;
+  mend(book);
+  const known = lap.has(i);
+  lap.add(i);
+  if (lap.size === N) {
+    // Every room has been seen. Nothing was ever the matter.
+    forgive(book, i, rng);
+    lap = new Set([i]);
+  }
+  level = known ? lap.size : 0;
   const seen = visits[i]++;
   const page = book[i];
   if (page.form) open.splice(0).forEach(hide);
@@ -119,10 +141,10 @@ function arrive(i) {
       place(shown[k], x * c + z * s, y, z * c - x * s, heading + (turn * Math.PI) / 2, size * 1.3, tilt),
     );
   };
-  const facing = Math.round(at.yaw / (Math.PI / 2));
+  const facing = pose ? Math.round(at.yaw / (Math.PI / 2)) : here && pick(rng, 4);
   let best = Infinity,
     turn = facing;
-  for (const k of here === 0 ? [0] : [0, 1, 3, 2]) {
+  for (const k of here === 0 || !pose ? [0] : [0, 1, 3, 2]) {
     lay(facing + k);
     const ahead = (page.form ? [form] : shown).some((o) => {
       const p = o.mesh.position,
@@ -136,49 +158,15 @@ function arrive(i) {
     }
   }
   lay(turn);
-  if (page.tiles) {
-    shuffle(page.tiles);
-    lay(turn);
-  }
   page.group.rotation.y = ((turn % 4) * Math.PI) / 2;
+  if (level > 4) worsen(page, level, book, lap, rng);
+  over = damage(page, level > 4 ? [...page.kept, ...page.wrong] : page.kept, floor);
   const [c, s] = quarters[((turn % 4) + 4) % 4];
   slogan.mesh.position.x = -34 * s;
   slogan.mesh.position.z = -34 * c;
-  for (const w of open) if (covers(w) > 0.02) position(w);
+  if (pose) for (const w of open) if (covers(w) > 0.02) position(w);
 }
 let form; // where the form is standing, on the page that has one
-const inward = (x, z) => {
-  const [c, s] = quarters[turned];
-  return [x * c - z * s, x * s + z * c];
-};
-// The height of whatever tile is at this spot, or nothing on other pages.
-function lift(x, z) {
-  const tiles = book[here].tiles;
-  if (!tiles) return 0;
-  const [a, b] = inward(x, z).map((v) => Math.max(0, Math.min(7, Math.floor(v / TILE + 4))));
-  return tiles[b * 8 + a].h;
-}
-const paint = ["#ff0000", "#ff6600", "#ffcc00", "#ffff00", "#99cc00", "#00cc00", "#009966", "#00cccc", "#99ccff", "#3366ff", "#000099", "#6600cc", "#cc66ff", "#ff00ff", "#ff99cc", "#990033", "#996633", "#ffcc99", "#cccccc", "#666666", "#ffffff"];
-// Every visit gets other colours, heights and speeds.
-function shuffle(tiles) {
-  const last = [];
-  tiles.forEach((t, i) => {
-    const near = [last[i - 1], last[i - 8]];
-    do last[i] = pick(rng, paint.length);
-    while (near.includes(last[i]));
-    t.mesh.material.color.fromArray(tint(paint[last[i]]));
-    t.high = 2 + rng() * rng() * 16;
-    // Metres a second at the fastest. Up to 14 would still carry a visitor.
-    t.rate = (2 * (0.4 + rng() * 1.6)) / (t.high - LOW);
-    t.phase = rng() * Math.PI * 2;
-    settle(t, 0);
-  });
-}
-function settle(t, dt) {
-  t.phase += t.rate * dt;
-  t.h = tidy(LOW + ((t.high - LOW) * (1 - Math.cos(t.phase))) / 2);
-  t.mesh.position.y = t.mesh.scale.y = t.h;
-}
 const quarters = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // How many sight lines to the links would cross a wall with the page turned.
 function hidden(walls, turn, at) {
@@ -210,7 +198,9 @@ function navigate(to) {
   const from = here;
   mutate(graph, rng, from);
   // Windows close behind you. Now and then one of them comes along.
-  const loyal = rng() < 0.35 && !book[to].form ? open.splice(pick(rng, open.length), 1) : [];
+  const sound = open.filter((w) => !w.wrong);
+  const loyal = rng() < 0.35 && !book[to].form && sound.length ? [sound[pick(rng, sound.length)]] : [];
+  open = open.filter((w) => !loyal.includes(w));
   open.forEach(hide);
   open = loyal;
   queue = [];
@@ -230,22 +220,19 @@ function place(o, x, y, z, yaw, size = 1, roll = 0) {
   const edge = 49.4 - (o.w + Math.abs(roll) * o.h) / 2;
   o.mesh.position.set(
     tidy(Math.max(-edge, Math.min(edge, x))),
-    0,
+    tidy(Math.max((o.h + Math.abs(roll) * o.w) / 2 + 0.2, Math.min(200, y))),
     tidy(Math.max(-edge, Math.min(edge, z))),
   );
-  o.rise = tidy(Math.max((o.h + Math.abs(roll) * o.w) / 2 + 0.2, Math.min(200, y)));
-  o.mesh.position.y = o.rise + lift(o.mesh.position.x, o.mesh.position.z);
   o.yaw = tidy(yaw % (Math.PI * 2));
   o.mesh.rotation.y = o.yaw;
   o.mesh.rotation.z = roll;
   o.mesh.visible = true;
 }
-// Windows arrive in front of you, or around the entrance if nobody is known.
 // Most windows open somewhere in the room and wait to be found. The rest come
 // to you, from any side. None likes to sit on a link or on another window.
 function position(w, personal = rng() < 0.35) {
+  if (!pose) return scatter(w);
   const at = pose ?? entrance;
-  if (book[here].tiles) return board(w, at, personal);
   let best = Infinity,
     spot;
   for (let i = 0; i < 24 && best > 0.02; i++) {
@@ -278,17 +265,26 @@ function position(w, personal = rng() < 0.35) {
   place(w, ...spot);
   w.drift = rng() < 0.25 ? 0.1 + rng() * 0.25 : 0;
 }
-// Among the tiles a window takes one to itself and goes up and down with it.
-function board(w, at, personal) {
-  const same = (o, x, z) => Math.abs(o.mesh.position.x - x) < TILE / 2 && Math.abs(o.mesh.position.z - z) < TILE / 2;
-  let free = book[here].tiles
-    .map(({ mesh: { position: p } }) => [p.x, p.z, Math.hypot(p.x - at.x, p.z - at.z)])
-    .filter(([x, z, d]) => d > 7 && ![...shown, ...open].some((o) => o !== w && same(o, x, z)));
-  if (personal) free = free.sort((a, b) => a[2] - b[2]).slice(0, 6);
-  const [x, z] = free[pick(rng, free.length)];
-  const size = tidy(1 + rng() * 0.6);
-  place(w, x, 1.5 * size, z, Math.atan2(at.x - x, at.z - z) + (rng() - 0.5) * 0.5, size);
-  w.drift = 0;
+// In plain Walk nobody says where they are, so windows favour no place and
+// face no particular way. They only keep out of each other's.
+function scatter(w) {
+  let best = -1,
+    spot;
+  for (let i = 0; i < 12; i++) {
+    const x = rng() * 92 - 46,
+      z = rng() * 92 - 46,
+      size = tidy(0.8 + rng() * rng() * 3);
+    const room = Math.min(20, ...[...shown, ...open].filter((o) => o !== w).map((o) => Math.hypot(o.mesh.position.x - x, o.mesh.position.z - z) - (o.w + w.full.w * size) / 2));
+    // The slogan is the one thing they should not stand in front of.
+    place(w, x, (1.2 + rng() * 1.2) * size + (rng() < 0.3 ? rng() * 14 : 0), z, rng() * Math.PI * 2, size, rng() < 0.3 ? tidy((rng() - 0.5) * 0.3) : 0);
+    const score = room - (here === 0 && overlap(seen(slogan), seen(w)) > 0.02 ? 100 : 0);
+    if (!spot || score > best) {
+      best = score;
+      spot = [w.mesh.position.x, w.mesh.position.y, w.mesh.position.z, w.yaw, size, w.mesh.rotation.z];
+    }
+  }
+  place(w, ...spot);
+  w.drift = rng() < 0.25 ? 0.1 + rng() * 0.25 : 0;
 }
 // The patch of view an object takes up from where you are standing.
 function seen(o) {
@@ -328,27 +324,71 @@ function dress(w) {
     return free[pick(rng, free.length)];
   };
   const wear = (m, y) => {
-    w.mesh.add(m);
+    if (!m) return;
+    w.inner.add(m);
+    m.material.color.fromArray(w.hue ? tint(w.hue) : [1, 1, 1]);
     m.position.set(0, y, 0);
     m.visible = true;
     w.worn.push(m);
   };
   w.worn = [];
-  const half = w.full.h / 2 - 1 / 32;
+  const half = w.size.h / 2 - 1 / 32;
   if (rng() < 0.94) wear(spare(bars), half);
   if (rng() < 0.92) wear(spare(rows), -half);
+  // Any further title bars pile up on top, clear of what the window says.
+  for (let k = 1; k <= w.extra; k++) wear(spare(bars), half + k * BAR);
+}
+// Some windows are not what they were.
+function spoil(w) {
+  w.wrong = true;
+  const r = rng();
+  let x = 1,
+    y = 1;
+  if (r < 0.25) x = -1;
+  else if (r < 0.5) x = y = -1;
+  else if (r < 0.65) x = 1.4 + rng() * 0.5;
+  else if (r < 0.85) y = 1.5 + rng();
+  w.inner.scale.set(tidy(x), tidy(y), 1);
+  if (rng() < 0.3) w.extra = 2 + pick(rng, 3);
+  const pile = (w.extra ?? 0) * BAR;
+  w.full.w = w.size.w * Math.abs(w.inner.scale.x);
+  w.full.h = (w.size.h + pile) * Math.abs(w.inner.scale.y);
+  w.inner.position.y = (-pile / 2) * w.inner.scale.y;
+  if (r > 0.85 || rng() < 0.5) w.hue = recolour(w.body, rng);
+  if (w.hue === "#0000ff") w.hue = "#00ffff"; // black on blue cannot be read
+  if (w.hue) w.body.material.color.fromArray(tint(w.hue));
 }
 function hide(w) {
+  if (w.wrong) {
+    w.inner.scale.setScalar(1);
+    w.inner.position.y = 0;
+    w.full.w = w.size.w;
+    w.full.h = w.size.h;
+    w.body.material.color.setScalar(1);
+  }
+  w.wrong = false;
+  w.hue = null;
+  w.extra = 0;
   w.mesh.visible = false;
-  for (const m of w.worn) m.visible = false;
+  // They stay attached until another window wants them, so tuck them in: what
+  // cannot be seen must still not hang below the ground.
+  for (const m of w.worn) {
+    m.visible = false;
+    m.position.y = 0;
+  }
 }
 function spawn() {
   if (open.length >= MOST) {
     const old = open.shift();
     hide(old);
   }
-  const spare = windows.filter((w) => !open.includes(w) && w !== spawn.last);
-  const w = spare[pick(rng, spare.length)];
+  const wrong = level > 4 && pick(rng, 20) < level,
+    odd = wrong && rng() < 0.55;
+  const spare = windows.filter((w) => w.odd === odd && !open.includes(w) && w !== spawn.last);
+  // The odd ones can all be out at once.
+  const w = spare[pick(rng, spare.length)] ?? windows.find((w) => !open.includes(w));
+  w.wrong = w.odd;
+  if (wrong && (!w.odd || rng() < 0.4)) spoil(w);
   position(w);
   dress(w);
   open.push(w);
@@ -390,10 +430,6 @@ export function update(t, dt) {
     statusDue = clock + 11;
     status = (status + 1 + pick(rng, statuses.length - 1)) % statuses.length;
   }
-  if (book[here].tiles) {
-    for (const t of book[here].tiles) settle(t, dt);
-    for (const o of [...shown, ...open]) o.mesh.position.y = o.rise + lift(o.mesh.position.x, o.mesh.position.z);
-  }
   for (const w of open) {
     if (pose) {
       // Windows keep turning, unhurriedly, to face whoever is here.
@@ -401,7 +437,7 @@ export function update(t, dt) {
       if (Math.hypot(pose.x - p.x, pose.z - p.z) > 2) {
         const off = Math.atan2(pose.x - p.x, pose.z - p.z) - w.yaw;
         const turn = Math.atan2(Math.sin(off), Math.cos(off));
-        if (Math.abs(turn) > 0.25) place(w, p.x, p.y - lift(p.x, p.z), p.z, w.yaw + Math.sign(turn) * Math.max(1 / 64, 0.6 * dt), w.w / w.full.w, w.mesh.rotation.z);
+        if (Math.abs(turn) > 0.25) place(w, p.x, p.y, p.z, w.yaw + Math.sign(turn) * Math.max(1 / 64, 0.6 * dt), w.w / w.full.w, w.mesh.rotation.z);
       }
     }
     if (w.drift) {
@@ -410,7 +446,8 @@ export function update(t, dt) {
       p.y = p.y < top ? p.y + w.drift * dt : p.y;
     }
   }
-  for (const { mesh, home, kind, by, rate, phase } of book[here].moving) {
+  for (const { mesh, home, kind, by, rate, phase } of [book[here], ...over].flatMap((p) => p.moving)) {
+    if (mesh.hung) continue;
     const s = Math.sin(clock * 0.5 + home.x) * by;
     if (kind === "climb") mesh.position.y = tidy(home.y + (by * (1 - Math.cos(clock * rate + phase))) / 2);
     else if (kind === "bob") mesh.position.y = tidy(home.y + s);
@@ -448,11 +485,17 @@ const anywhere = () => (here + 1 + pick(rng, N - 1)) % N;
 function offers() {
   if (book[here].form) return [{ form: true, text: "Send" }];
   const list = links(graph, here).map(([to, text]) => ({ to, text }));
+  const sour = (o) => (o.text = garble(o.text, level, visit).slice(0, 18).trim());
   if (open.length) {
     const spare = graph.slot[here] === 2 ? 1 : 2;
     let text = closers[closer];
     if (list.some((o) => o.text === text)) text = "CLOSE";
     list[spare] = { close: true, text };
+  }
+  if (level > 10) {
+    const plain = list.map((o) => o.text);
+    list.forEach(sour);
+    if (new Set(list.map((o) => o.text)).size < list.length) list.forEach((o, k) => (o.text = plain[k]));
   }
   return list;
 }
@@ -466,10 +509,13 @@ function foremost() {
 }
 export function play(player) {
   pose = player;
-  const hit = offers().find((o) => player.pressed.includes(o.text));
-  if (hit?.close) close(foremost());
+  // Presses refer to the buttons as they were last seen, even if a window has
+  // just opened and taken one of them over.
+  const hit = (offered ?? offers()).find((o) => player.pressed.includes(o.text));
+  if (hit?.close) open.length && close(foremost());
   else if (hit) navigate(hit.form ? anywhere() : hit.to);
-  return { actions: offers().map((o) => o.text), status: statuses[status] };
+  offered = offers();
+  return { actions: offered.map((o) => o.text), status: garble(statuses[status], level, visit) };
 }
 
 export function advance(world) {

@@ -131,3 +131,20 @@ export const slots = {
   time: ["9.15", "9.40", "quarter to", "14:10", "lunch", "the second bell", "dusk"],
   day: ["Tuesday", "the old Tuesday", "Friday", "the 31st", "alternate Mondays"],
 };
+// Shown in place of the usual notices, to people who have been here a while.
+export const later = [
+  "Your envelope has been has been has been has been",
+  "N TICE TO  OLDERS OF THE     LADD R: the ladd r is n w",
+  "The lake is l  ke.",
+  "Members are reminded are reminded are members are",
+  "THE HENS THE HENS THE HENS THE HENS THE HENS ARE",
+  "Please do not lean on the on the on the on the",
+  "gravel gravel gravel gravel gravel OK gravel gravel",
+  "You are visitor @@@@@@@. Visitor @@@@@@@ is you.",
+  "The committee thanks the horn. The horn is your knees.",
+  "It is nearly it is nearly it is nearly it is",
+  "H s anyb dy m ved the b g sc ss rs. It is not",
+  "SOUP HAS SOUP. If you were relying on the wall, stand near the soup.",
+  "Page 9 of page 9 of page 9 of lake",
+  "Hull 40 miles, Hull 40 miles, Hull 40 miles, Hull",
+];

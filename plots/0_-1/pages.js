@@ -5,8 +5,24 @@ import { banners, items, minutes } from "./corpus.js";
 import { random } from "./graph.js";
 
 const rng = random(1988);
-export const TILE = 12.5; // eight of these cross the plot
-export const LOW = 0.25;
+// What each page tends to lose. Never the form, which would look as if it worked.
+const LEAKY = {
+  Stairs: ["Slogan", "Pensions notice"],
+  Table: ["Cells"],
+  Rules: ["Horizontal rules", "End of section"],
+  Form: ["Signpost", "Mown grass"],
+  Sentence: ["Sentence", "Sentence, smaller", "Sentence, continued"],
+  List: ["List", "List, headings", "List, overflow"],
+  Banners: ["Banner", "Banner, larger"],
+  Frames: ["Frame", "Scroll bar", "Scroll thumb", "Frame notice"],
+  Map: ["Regions", "Map label"],
+  Ladders: ["Ladder", "Ladder labels"],
+  Counter: ["Digit", "Counter notice"],
+  Wallpaper: ["Wallpaper cups", "Wallpaper notice"],
+  Minutes: ["Minutes"],
+  Lake: ["The smaller lake", "Waves", "Lake sign", "The larger lake"],
+  Staircases: ["Staircase", "Staircase, both ways", "Staircase, continued", "Staircase, underside", "Staircase, spare", "Bannister", "Stairs notice"],
+};
 // Every page is a group on the same ground. The floor takes its colour.
 export function pages() {
   const out = [];
@@ -17,7 +33,7 @@ export function pages() {
       variants = [],
       spots = [], // places a link can live: [x, height, z, heading, size, tilt]
       walls = [], // [x1, z1, x2, z2] of anything big enough to hide a link
-      extra = { group }; // form: the only thing to press here. tiles: a moving floor.
+      extra = {}; // form: the only thing to press here
     const add = (batch, px, x = 0, y = 0, z = 0, ry = 0, rx = 0) => {
       // Layers are a pixel apart, which is a metre or more on giant floor text.
       if (rx) for (const cell of batch.cells) cell[2] = 0;
@@ -28,7 +44,8 @@ export function pages() {
       return m;
     };
     make(add, moving, variants, walls, spots, extra);
-    out.push({ name, group, floor, moving, variants, walls, spots, ...extra });
+    const leaks = (LEAKY[name] ?? []).flatMap((s) => group.children.filter((m) => m.name === s));
+    out.push({ number: out.length, leaks, name, group, floor, moving, variants, walls, spots, ...extra });
   }
   const flat = -Math.PI / 2;
 
@@ -296,48 +313,99 @@ export function pages() {
   });
 
   // Added last, because saved links refer to pages by number.
-  page("Tiles", "#ffffff", (add, moving, variants, walls, spots, extra) => {
-    // White boxes, darker down the sides, hung from the top face so that
-    // whoever stands on one is carried smoothly.
-    // Inside are unseen shelves, each within a step of the next. If a tile
-    // comes up around someone, or past their feet as they land, they are
-    // walked up to the top at once instead of being shut in.
-    const box = new T.BoxGeometry(TILE, 1, TILE).translate(0, -0.5, 0);
-    const at = [...box.attributes.position.array],
-      facing = [...box.attributes.normal.array],
-      index = [...box.index.array],
-      e = TILE / 2 - 0.0625;
-    for (let k = 1; k < 32; k++) {
-      const n = at.length / 3;
-      at.push(-e, -k / 32, -e, -e, -k / 32, e, e, -k / 32, e, e, -k / 32, -e);
-      for (let j = 0; j < 4; j++) facing.push(0, 1, 0);
-      index.push(n, n + 1, n + 2, n, n + 2, n + 3);
-    }
-    box.setAttribute("position", new T.Float32BufferAttribute(at, 3));
-    box.setAttribute("normal", new T.Float32BufferAttribute(facing, 3));
-    box.deleteAttribute("uv");
-    box.setIndex(index);
-    const up = box.attributes.normal,
-      shade = [];
-    for (let i = 0; i < up.count; i++) {
-      const v = up.getY(i) > 0.5 ? 1 : up.getX(i) ? 0.625 : 0.4375;
-      shade.push(v, v, v);
-    }
-    box.setAttribute("color", new T.Float32BufferAttribute(shade, 3));
-    extra.tiles = [];
-    for (let r = 0; r < 8; r++)
-      for (let c = 0; c < 8; c++) {
-        const m = new T.Mesh(box, new T.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }));
-        m.name = "Tile";
-        m.userData.collision = "solid";
-        m.position.set((c - 3.5) * TILE, LOW, (r - 3.5) * TILE);
-        m.scale.y = LOW;
-        extra.group.add(m);
-        extra.tiles.push({ mesh: m, low: LOW, high: LOW, rate: 0, phase: 0, h: LOW });
-        // Links ride on tiles, one each, and never on the outermost.
-        const { x, z } = m.position;
-        if (r % 7 && c % 7) spots.push([x, 4, z, Math.atan2(-x, -z), 1.25]);
+  page("Staircases", "#990033", (add, moving, variants, walls, spots) => {
+    spots.push([0, 18.5, -17, 0, 1.6], [-28, 10.5, 9, 0.4, 1.5], [28, 52, -18, -0.3, 2.6], [30, 13, 18, -0.6, 1.5], [-34, 3, 36, 0.7, 1.5], [14, 3, -40, -0.1, 1.8], [-12, 3, -30, 0.2, 1.7], [12, 2.5, 14, -0.4, 1.3]);
+    const solid = (b) => {
+      const m = add(b, 1);
+      m.userData.collision = "solid";
+      return m;
+    };
+    // One step. Low ones reach the ground, so nobody is caught beneath them,
+    // and hide shelves a step apart that walk anyone inside up to the top.
+    const step = (b, x, top, z, w, d, ink) => {
+      const deep = top <= 3.2;
+      const from = deep ? 0.125 : top - 0.3;
+      b.box(x, (top + from) / 2, z, w, top - from, d, ink);
+      if (deep) for (let y = 0.5; y < top - 0.2; y += 0.375) b.box(x, y, z, w - 0.125, 0.03125, d - 0.03125, ink);
+    };
+    const RISE = 0.375,
+      RUN = 0.625;
+
+    // The staircase.
+    const a = new Batch("Staircase", true);
+    for (let i = 0; i < 40; i++) step(a, 0, 0.125 + (i + 1) * RISE, 10 - i * RUN, 10, RUN, i % 2 ? "#ffffff" : "#cccccc");
+    step(a, 0, 15.125, -18, 14, 6.5, "#ffffff");
+    solid(a);
+
+    // Up and over.
+    const o = new Batch("Staircase, both ways", true);
+    for (let i = 0; i < 20; i++)
+      for (const side of [-1, 1]) step(o, -28, 0.125 + (i + 1) * RISE, 9 + side * (14 - i * RUN), 5, RUN, i % 2 ? "#ffcc00" : "#996600");
+    step(o, -28, 7.625, 9, 5, 3, "#ffcc00");
+    solid(o);
+
+    // Round and round to the top, where there is a top.
+    const t = new Batch("Staircase, continued", true);
+    let x = 23,
+      z = -12,
+      h = 0.125;
+    for (let flight = 0; flight < 12; flight++) {
+      const [dx, dz] = [[0, -1], [1, 0], [0, 1], [-1, 0]][flight % 4];
+      for (let i = 0; i < 10; i++) {
+        h += RISE;
+        x += dx;
+        z += dz;
+        step(t, x, h, z, dx ? 1 : 3, dz ? 1 : 3, i % 2 ? "#99ccff" : "#336699");
       }
+      x += dx * 2;
+      z += dz * 2;
+      step(t, x, h, z, 3, 3, "#99ccff");
+    }
+    solid(t);
+
+    // For taller visitors.
+    const l = new Batch("Staircase, large", true);
+    for (let i = 0; i < 5; i++) {
+      const top = (i + 1) * 2.25;
+      l.box(30, top / 2 + 0.0625, 28 - i * 3.5, 14, top - 0.125, 3.5, i % 2 ? "#009966" : "#00cc99");
+      for (let y = 0.5; y < top - 0.2; y += 0.375) l.box(30, y, 28 - i * 3.5, 13.75, 0.03125, 3.25, "#009966");
+    }
+    solid(l);
+
+    // Everything below can be walked through.
+    const u = new Batch("Staircase, underside", true);
+    for (let i = 0; i < 28; i++) u.box(-20 + i * 1.5, 24 + i * 0.9 + 4, 0, 1.5, 8 - (i % 2) * 0.01, 7, i % 2 ? "#ff99cc" : "#cc6699");
+    moving.push({ mesh: add(u, 1, 0, 0, -40), kind: "bob", by: 1.5 });
+    const f = new Batch("Staircase, spare", true);
+    for (let i = 0; i < 16; i++) f.box(0, i * 0.75, 6 - i * 0.875, 5, 0.375, 0.875, i % 2 ? "#ffffff" : "#999999");
+    moving.push({ mesh: add(f, 1, -36, 7, -26), kind: "slide", by: 5 });
+    const small = new Batch("Staircase, main", true);
+    for (let i = 0; i < 12; i++) small.box(0, (i + 1) * 0.5, 6 - i, 8, i + 1, 1, i % 2 ? "#ffffff" : "#ff0000");
+    add(small, 1 / 12, 7, 0.125, 27);
+    // The bannister was delivered separately.
+    const rail = new Batch("Bannister", true);
+    for (let i = 0; i < 24; i++) {
+      rail.box(0, i * 0.5 + 3, -i * 0.75, 0.375, 0.75, 1, "#663300");
+      if (i % 2 === 0) rail.box(0, i * 0.5 + 1.4, -i * 0.75, 0.1875, 2.8, 0.1875, "#cc9966");
+    }
+    add(rail, 1, -13, 0, 26);
+    const say = (lines, px, x, y, z, ry = 0) => {
+      const w = Math.max(...lines.map((s) => s.length)) * 6 + 10,
+        h = lines.length * 10 + 8;
+      const b = new Batch("Stairs notice");
+      b.rect(-w / 2, -h / 2, w, h, "#ffffff").text(lines, 0, h / 2 - 5, "#000000", { centre: true });
+      // The same again on the back.
+      for (const [cx, cy, cz, cw, ch, cd, ink] of [...b.cells]) b.cells.push([-cx, cy, -cz - 0.1, -cw, ch, cd, ink]);
+      add(b, px, x, y, z, ry);
+    };
+    say(["MAIN STAIRCASE"], 1 / 32, 7, 1.75, 26.2);
+    say(["This staircase is for", "going up. For down,", "please turn round."], 1 / 16, -7.5, 2.2, 11, 0.2);
+    say(["BANNISTER", "(stairs to follow)"], 1 / 16, -13, 1.6, 28, 0.2);
+    say(["You are now", "downstairs", "from here."], 1 / 16, 4.5, 17, -20.5);
+    say(["TOP", "(1 of 2)"], 1 / 16, 23, 47.4, -12.5, -0.6);
+    const q = new Batch("Staircase, flat");
+    for (let i = 0; i < 14; i++) q.rect(-5, -i * 1.5, 10, 1.25, i % 2 ? "#ff6666" : "#ffcccc");
+    add(q, 1, 12, 0.14, -20, 0, flat);
   });
   return out;
 }
