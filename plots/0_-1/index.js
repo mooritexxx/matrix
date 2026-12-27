@@ -1,7 +1,7 @@
 import * as T from "three";
 import { closers, nouns, popups as notices, slabs as anchors, slots, statuses, templates } from "./corpus.js";
-import { advanceGraph, create, links, mutate, N, pick, random, valid } from "./graph.js";
-import { pages } from "./pages.js";
+import { advanceGraph, links, mutate, N, pick, random, restore } from "./graph.js";
+import { LOW, pages, TILE } from "./pages.js";
 import { buttonRow, message, slab, tint, titleBar } from "./draw.js";
 
 const MOST = 14; // windows open at once
@@ -19,6 +19,8 @@ let open = []; // windows on screen, oldest first
 let shown = []; // slabs on this page, one per link
 let queue = []; // windows due to open
 let due = 1;
+let calm = false; // windows hurry to fill the first page, and nowhere else
+let turned = 0; // quarter turns of the current page
 let pose = null; // only known during play()
 let status = pick(random(4), statuses.length);
 let statusDue = 11;
@@ -28,7 +30,7 @@ export function build(world) {
   const day = Number.isFinite(world?.day) ? world.day : 0;
   seed = (day * 7919 + 88) | 0;
   rng = random(seed);
-  graph = valid(world?.state) ? JSON.parse(JSON.stringify(world.state)) : create(random(1988));
+  graph = restore(world?.state);
   const root = new T.Group();
   floor = new T.Mesh(new T.BoxGeometry(100, 0.125, 100), new T.MeshBasicMaterial());
   floor.position.y = 0.0625;
@@ -83,6 +85,7 @@ function arrive(i) {
   here = i;
   const seen = visits[i]++;
   const page = book[i];
+  if (page.form) open.splice(0).forEach(hide);
   book.forEach((p) => (p.group.visible = p === page));
   floor.material.color.fromArray(tint(page.floor));
   page.variants.forEach((m, k) => (m.visible = k === seen % page.variants.length));
@@ -93,11 +96,11 @@ function arrive(i) {
   const spots = [];
   const apart = (a) => spots.every((b) => Math.hypot(a[0] - b[0], a[2] - b[2]) > 24);
   const left = [...page.spots].sort(() => rng() - 0.5);
-  while (spots.length < 3) {
+  while (spots.length < 3 && left.length) {
     const k = Math.max(0, left.findIndex(apart));
     spots.push(left.splice(k, 1)[0]);
   }
-  shown = links(graph, i).map(([to]) => {
+  shown = (page.form ? [] : links(graph, i)).map(([to]) => {
     const s = signs[pool.splice(pick(rng, pool.length), 1)[0]];
     s.to = to;
     return s;
@@ -106,7 +109,12 @@ function arrive(i) {
   // If that leaves you facing a wall, or no link at all, try the other turns.
   // The first page never turns, so its slogan is always ahead.
   const lay = (turn) => {
-    const [c, s] = quarters[((turn % 4) + 4) % 4];
+    turned = ((turn % 4) + 4) % 4;
+    const [c, s] = quarters[turned];
+    if (page.form) {
+      const p = page.form.mesh.position;
+      form = { ...page.form, yaw: (turned * Math.PI) / 2, mesh: { position: { x: p.x * c + p.z * s, y: p.y, z: p.z * c - p.x * s }, rotation: { z: 0 } } };
+    }
     spots.forEach(([x, y, z, heading, size, tilt = 0], k) =>
       place(shown[k], x * c + z * s, y, z * c - x * s, heading + (turn * Math.PI) / 2, size * 1.3, tilt),
     );
@@ -116,7 +124,7 @@ function arrive(i) {
     turn = facing;
   for (const k of here === 0 ? [0] : [0, 1, 3, 2]) {
     lay(facing + k);
-    const ahead = shown.some((o) => {
+    const ahead = (page.form ? [form] : shown).some((o) => {
       const p = o.mesh.position,
         a = Math.atan2(at.x - p.x, at.z - p.z) - at.yaw;
       return Math.cos(a) > 0.85;
@@ -128,11 +136,48 @@ function arrive(i) {
     }
   }
   lay(turn);
+  if (page.tiles) {
+    shuffle(page.tiles);
+    lay(turn);
+  }
   page.group.rotation.y = ((turn % 4) * Math.PI) / 2;
   const [c, s] = quarters[((turn % 4) + 4) % 4];
   slogan.mesh.position.x = -34 * s;
   slogan.mesh.position.z = -34 * c;
   for (const w of open) if (covers(w) > 0.02) position(w);
+}
+let form; // where the form is standing, on the page that has one
+const inward = (x, z) => {
+  const [c, s] = quarters[turned];
+  return [x * c - z * s, x * s + z * c];
+};
+// The height of whatever tile is at this spot, or nothing on other pages.
+function lift(x, z) {
+  const tiles = book[here].tiles;
+  if (!tiles) return 0;
+  const [a, b] = inward(x, z).map((v) => Math.max(0, Math.min(7, Math.floor(v / TILE + 4))));
+  return tiles[b * 8 + a].h;
+}
+const paint = ["#ff0000", "#ff6600", "#ffcc00", "#ffff00", "#99cc00", "#00cc00", "#009966", "#00cccc", "#99ccff", "#3366ff", "#000099", "#6600cc", "#cc66ff", "#ff00ff", "#ff99cc", "#990033", "#996633", "#ffcc99", "#cccccc", "#666666", "#ffffff"];
+// Every visit gets other colours, heights and speeds.
+function shuffle(tiles) {
+  const last = [];
+  tiles.forEach((t, i) => {
+    const near = [last[i - 1], last[i - 8]];
+    do last[i] = pick(rng, paint.length);
+    while (near.includes(last[i]));
+    t.mesh.material.color.fromArray(tint(paint[last[i]]));
+    t.high = 2 + rng() * rng() * 16;
+    // Metres a second at the fastest. Up to 14 would still carry a visitor.
+    t.rate = (2 * (0.4 + rng() * 1.6)) / (t.high - LOW);
+    t.phase = rng() * Math.PI * 2;
+    settle(t, 0);
+  });
+}
+function settle(t, dt) {
+  t.phase += t.rate * dt;
+  t.h = tidy(LOW + ((t.high - LOW) * (1 - Math.cos(t.phase))) / 2);
+  t.mesh.position.y = t.mesh.scale.y = t.h;
 }
 const quarters = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // How many sight lines to the links would cross a wall with the page turned.
@@ -164,10 +209,17 @@ function hidden(walls, turn, at) {
 function navigate(to) {
   const from = here;
   mutate(graph, rng, from);
+  // Windows close behind you. Now and then one of them comes along.
+  const loyal = rng() < 0.35 && !book[to].form ? open.splice(pick(rng, open.length), 1) : [];
+  open.forEach(hide);
+  open = loyal;
+  queue = [];
+  calm = true;
+  due = clock + 2 + rng() * 2;
   arrive(to);
+  for (const w of open) position(w, true);
   status = pick(rng, statuses.length);
   statusDue = clock + 11;
-  if (rng() < 0.6) queue.push(clock + 0.8);
 }
 function place(o, x, y, z, yaw, size = 1, roll = 0) {
   // The same window comes in several sizes.
@@ -178,9 +230,11 @@ function place(o, x, y, z, yaw, size = 1, roll = 0) {
   const edge = 49.4 - (o.w + Math.abs(roll) * o.h) / 2;
   o.mesh.position.set(
     tidy(Math.max(-edge, Math.min(edge, x))),
-    tidy(Math.max((o.h + Math.abs(roll) * o.w) / 2 + 0.2, Math.min(200, y))),
+    0,
     tidy(Math.max(-edge, Math.min(edge, z))),
   );
+  o.rise = tidy(Math.max((o.h + Math.abs(roll) * o.w) / 2 + 0.2, Math.min(200, y)));
+  o.mesh.position.y = o.rise + lift(o.mesh.position.x, o.mesh.position.z);
   o.yaw = tidy(yaw % (Math.PI * 2));
   o.mesh.rotation.y = o.yaw;
   o.mesh.rotation.z = roll;
@@ -191,6 +245,7 @@ function place(o, x, y, z, yaw, size = 1, roll = 0) {
 // to you, from any side. None likes to sit on a link or on another window.
 function position(w, personal = rng() < 0.35) {
   const at = pose ?? entrance;
+  if (book[here].tiles) return board(w, at, personal);
   let best = Infinity,
     spot;
   for (let i = 0; i < 24 && best > 0.02; i++) {
@@ -222,6 +277,18 @@ function position(w, personal = rng() < 0.35) {
   if (!spot) return position(w, true);
   place(w, ...spot);
   w.drift = rng() < 0.25 ? 0.1 + rng() * 0.25 : 0;
+}
+// Among the tiles a window takes one to itself and goes up and down with it.
+function board(w, at, personal) {
+  const same = (o, x, z) => Math.abs(o.mesh.position.x - x) < TILE / 2 && Math.abs(o.mesh.position.z - z) < TILE / 2;
+  let free = book[here].tiles
+    .map(({ mesh: { position: p } }) => [p.x, p.z, Math.hypot(p.x - at.x, p.z - at.z)])
+    .filter(([x, z, d]) => d > 7 && ![...shown, ...open].some((o) => o !== w && same(o, x, z)));
+  if (personal) free = free.sort((a, b) => a[2] - b[2]).slice(0, 6);
+  const [x, z] = free[pick(rng, free.length)];
+  const size = tidy(1 + rng() * 0.6);
+  place(w, x, 1.5 * size, z, Math.atan2(at.x - x, at.z - z) + (rng() - 0.5) * 0.5, size);
+  w.drift = 0;
 }
 // The patch of view an object takes up from where you are standing.
 function seen(o) {
@@ -304,8 +371,10 @@ export function update(t, dt) {
   }
   clock += dt;
   if (clock > due) {
-    due = clock + (open.length < 6 ? 0.7 : 4) + rng() * (open.length < 6 ? 0.8 : 4);
-    if (open.length < USUAL) spawn();
+    const slow = calm ? 2 : 0.7;
+    due = clock + (open.length < 6 ? slow : 4) + rng() * (open.length < 6 ? slow : 4);
+    if (book[here].form) queue = [];
+    else if (open.length < USUAL) spawn();
     else {
       // One that was left behind comes to find you.
       const old = open.shift();
@@ -321,6 +390,10 @@ export function update(t, dt) {
     statusDue = clock + 11;
     status = (status + 1 + pick(rng, statuses.length - 1)) % statuses.length;
   }
+  if (book[here].tiles) {
+    for (const t of book[here].tiles) settle(t, dt);
+    for (const o of [...shown, ...open]) o.mesh.position.y = o.rise + lift(o.mesh.position.x, o.mesh.position.z);
+  }
   for (const w of open) {
     if (pose) {
       // Windows keep turning, unhurriedly, to face whoever is here.
@@ -328,7 +401,7 @@ export function update(t, dt) {
       if (Math.hypot(pose.x - p.x, pose.z - p.z) > 2) {
         const off = Math.atan2(pose.x - p.x, pose.z - p.z) - w.yaw;
         const turn = Math.atan2(Math.sin(off), Math.cos(off));
-        if (Math.abs(turn) > 0.25) place(w, p.x, p.y, p.z, w.yaw + Math.sign(turn) * Math.max(1 / 64, 0.6 * dt), w.w / w.full.w, w.mesh.rotation.z);
+        if (Math.abs(turn) > 0.25) place(w, p.x, p.y - lift(p.x, p.z), p.z, w.yaw + Math.sign(turn) * Math.max(1 / 64, 0.6 * dt), w.w / w.full.w, w.mesh.rotation.z);
       }
     }
     if (w.drift) {
@@ -337,9 +410,10 @@ export function update(t, dt) {
       p.y = p.y < top ? p.y + w.drift * dt : p.y;
     }
   }
-  for (const { mesh, home, kind, by } of book[here].moving) {
+  for (const { mesh, home, kind, by, rate, phase } of book[here].moving) {
     const s = Math.sin(clock * 0.5 + home.x) * by;
-    if (kind === "bob") mesh.position.y = tidy(home.y + s);
+    if (kind === "climb") mesh.position.y = tidy(home.y + (by * (1 - Math.cos(clock * rate + phase))) / 2);
+    else if (kind === "bob") mesh.position.y = tidy(home.y + s);
     else if (kind === "slide") mesh.position.x = tidy(home.x + s);
     else mesh.rotation.z = tidy(s);
   }
@@ -363,11 +437,16 @@ export function onClick(x, y, z) {
   if (w) return close(w);
   const s = shown.find((o) => touches(o, x, y, z));
   if (s) navigate(s.to);
+  else if (book[here].form && touches(form, x, y, z)) navigate(anywhere());
 }
+
+// The form is sent, and so are you.
+const anywhere = () => (here + 1 + pick(rng, N - 1)) % N;
 
 // Buttons 1-3 are this page's links. While windows are open, one of the two
 // spare links gives way to a close button. The onward link never does.
 function offers() {
+  if (book[here].form) return [{ form: true, text: "Send" }];
   const list = links(graph, here).map(([to, text]) => ({ to, text }));
   if (open.length) {
     const spare = graph.slot[here] === 2 ? 1 : 2;
@@ -389,7 +468,7 @@ export function play(player) {
   pose = player;
   const hit = offers().find((o) => player.pressed.includes(o.text));
   if (hit?.close) close(foremost());
-  else if (hit) navigate(hit.to);
+  else if (hit) navigate(hit.form ? anywhere() : hit.to);
   return { actions: offers().map((o) => o.text), status: statuses[status] };
 }
 

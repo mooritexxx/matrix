@@ -5,6 +5,8 @@ import { banners, items, minutes } from "./corpus.js";
 import { random } from "./graph.js";
 
 const rng = random(1988);
+export const TILE = 12.5; // eight of these cross the plot
+export const LOW = 0.25;
 // Every page is a group on the same ground. The floor takes its colour.
 export function pages() {
   const out = [];
@@ -14,7 +16,8 @@ export function pages() {
     const moving = [],
       variants = [],
       spots = [], // places a link can live: [x, height, z, heading, size, tilt]
-      walls = []; // [x1, z1, x2, z2] of anything big enough to hide a link
+      walls = [], // [x1, z1, x2, z2] of anything big enough to hide a link
+      extra = { group }; // form: the only thing to press here. tiles: a moving floor.
     const add = (batch, px, x = 0, y = 0, z = 0, ry = 0, rx = 0) => {
       // Layers are a pixel apart, which is a metre or more on giant floor text.
       if (rx) for (const cell of batch.cells) cell[2] = 0;
@@ -24,8 +27,8 @@ export function pages() {
       group.add(m);
       return m;
     };
-    make(add, moving, variants, walls, spots);
-    out.push({ name, group, floor, moving, variants, walls, spots });
+    make(add, moving, variants, walls, spots, extra);
+    out.push({ name, group, floor, moving, variants, walls, spots, ...extra });
   }
   const flat = -Math.PI / 2;
 
@@ -85,12 +88,13 @@ export function pages() {
     add(t, 1 / 8, 0, 6, -44);
   });
 
-  page("Form", "#66cc33", (add, moving, variants, walls, spots) => {
-    spots.push([-3.2, 1.2, -9, 0.2, 0.9], [3.6, 2.4, -10, -0.2, 0.9], [32, 16, -39, -0.4, 2.2], [-34, 2.5, 26, 0.8, 1.8], [-30, 2.5, -38, 0.4, 2]);
+  page("Form", "#66cc33", (add, moving, variants, walls, spots, extra) => {
     const b = new Batch("A form");
     b.rect(-62, -52, 124, 104, "#c0c0c0");
     b.text(["FORM 9 (SHORT)", "", "[ ] left", "[x] other left", "[ ] both, in turn", "", "Reason: gravel", "", "       ( Send )"], -54, 46, "#000000");
-    add(b, 1 / 128, 0, 0.75, -9);
+    // The same again on the back, for anyone arriving from behind it.
+    for (const [x, y, z, w, h, d, ink] of [...b.cells]) b.cells.push([z ? x : -x, y, -z - 0.1, -w, h, d, ink]);
+    extra.form = { mesh: add(b, 1 / 16, 0, 3.6, -9), w: 7.75, h: 6.5 };
     const s = new Batch("Signpost", true);
     s.box(0, 9, 0, 0.25, 18, 0.25, "#ffffff").box(0, 18, 0, 3, 0.25, 0.25, "#ffffff");
     add(s, 1, 38, 0, -40);
@@ -109,8 +113,9 @@ export function pages() {
     };
     variants.push(say("owing to the lake", "#ffffff"), say("which is why wool", "#00ff00"));
     const c = new Batch("Sentence, smaller", true);
-    c.text("and that was only the porch", 0, 7, "#ffff00", { centre: true, depth: 1, z: 0 });
-    add(c, 0.5, -9, 5, 0, Math.PI / 2);
+    c.text("and that was only the porch", 0, 7, "#ffff00", { depth: 1, z: 0 });
+    // Written upwards, from the floor.
+    add(c, 0.75, -14, 0, -26).rotation.z = Math.PI / 2;
     const u = new Batch("Sentence, underneath");
     u.text(["see above", "see above", "see above", "see above", "see below"], 0, 24, "#3333cc", { centre: true });
     add(u, 1.5, 0, 0.16, 0, 0, flat);
@@ -208,7 +213,10 @@ export function pages() {
       const b = new Batch("Ladder", true);
       b.box(-3, h / 2, 0, 0.5, h, 0.5, c).box(3, h / 2, 0, 0.5, h, 0.5, c);
       for (let y = 2; y < h; y += 2) if (y % 26) b.box(0, y, 0, 6, 0.375, 0.375, c);
-      add(b, 1, x, h < 40 ? 9 : 0, z);
+      const m = add(b, 1, x, h < 40 ? 9 : 0, z);
+      // Some of them are on their way up. They come back.
+      const [by, rate, phase] = { 60: [16, 0.31, 1], 140: [40, 0.17, 4], 14: [22, 0.23, 2.5], 30: [-8, 0.4, 0] }[h] ?? [];
+      if (by) moving.push({ mesh: m, kind: "climb", by, rate, phase });
     }
     const t = new Batch("Ladder labels");
     t.rect(-128, -20, 100, 40, "#ffffff").text(["LADDER", "(first half)"], -78, 12, "#000000", { centre: true });
@@ -285,6 +293,51 @@ export function pages() {
     const m = new Batch("The larger lake");
     m.rect(-24, -16, 48, 32, "#0000ff").text(["THE", "LARGER", "LAKE"], 0, 13, "#ffffff", { centre: true });
     add(m, 1 / 32, 6, 1.1, 14);
+  });
+
+  // Added last, because saved links refer to pages by number.
+  page("Tiles", "#ffffff", (add, moving, variants, walls, spots, extra) => {
+    // White boxes, darker down the sides, hung from the top face so that
+    // whoever stands on one is carried smoothly.
+    // Inside are unseen shelves, each within a step of the next. If a tile
+    // comes up around someone, or past their feet as they land, they are
+    // walked up to the top at once instead of being shut in.
+    const box = new T.BoxGeometry(TILE, 1, TILE).translate(0, -0.5, 0);
+    const at = [...box.attributes.position.array],
+      facing = [...box.attributes.normal.array],
+      index = [...box.index.array],
+      e = TILE / 2 - 0.0625;
+    for (let k = 1; k < 32; k++) {
+      const n = at.length / 3;
+      at.push(-e, -k / 32, -e, -e, -k / 32, e, e, -k / 32, e, e, -k / 32, -e);
+      for (let j = 0; j < 4; j++) facing.push(0, 1, 0);
+      index.push(n, n + 1, n + 2, n, n + 2, n + 3);
+    }
+    box.setAttribute("position", new T.Float32BufferAttribute(at, 3));
+    box.setAttribute("normal", new T.Float32BufferAttribute(facing, 3));
+    box.deleteAttribute("uv");
+    box.setIndex(index);
+    const up = box.attributes.normal,
+      shade = [];
+    for (let i = 0; i < up.count; i++) {
+      const v = up.getY(i) > 0.5 ? 1 : up.getX(i) ? 0.625 : 0.4375;
+      shade.push(v, v, v);
+    }
+    box.setAttribute("color", new T.Float32BufferAttribute(shade, 3));
+    extra.tiles = [];
+    for (let r = 0; r < 8; r++)
+      for (let c = 0; c < 8; c++) {
+        const m = new T.Mesh(box, new T.MeshBasicMaterial({ color: 0xffffff, vertexColors: true }));
+        m.name = "Tile";
+        m.userData.collision = "solid";
+        m.position.set((c - 3.5) * TILE, LOW, (r - 3.5) * TILE);
+        m.scale.y = LOW;
+        extra.group.add(m);
+        extra.tiles.push({ mesh: m, low: LOW, high: LOW, rate: 0, phase: 0, h: LOW });
+        // Links ride on tiles, one each, and never on the outermost.
+        const { x, z } = m.position;
+        if (r % 7 && c % 7) spots.push([x, 4, z, Math.atan2(-x, -z), 1.25]);
+      }
   });
   return out;
 }

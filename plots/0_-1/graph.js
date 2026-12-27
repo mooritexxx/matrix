@@ -1,5 +1,5 @@
 import { frames, nouns } from "./corpus.js";
-export const N = 14;
+export const N = 15;
 export function random(seed) {
   let a = seed >>> 0;
   return () => {
@@ -90,10 +90,28 @@ export function mutate(g, rng, near = pick(rng, N)) {
     distinct(g, i, rng);
   }
 }
+// A saved graph from when there were fewer pages keeps everything it had.
+// Each new page is let into the tour somewhere and given links of its own.
+export function restore(old) {
+  const g = JSON.parse(JSON.stringify(old ?? null));
+  try {
+    for (let i = g.ring.length; i < N; i++) {
+      const rng = random(1988 + i);
+      g.ring.splice(pick(rng, i + 1), 0, i);
+      g.chords.push([pick(rng, i), pick(rng, i)]);
+      g.slot.push(pick(rng, 3));
+      g.labels.push([0, 1, 2].map(() => drift([0, pick(rng, nouns.length)], rng)));
+      distinct(g, i, rng);
+    }
+  } catch {
+    return create(random(1988));
+  }
+  return valid(g) ? g : create(random(1988));
+}
 // Once per published day the saved links drift from wherever they had got to.
 export function advanceGraph(world) {
   const rng = random((world?.day ?? 0) * 104729 + 17);
-  const g = valid(world?.state) ? JSON.parse(JSON.stringify(world.state)) : create(random(1988));
+  const g = restore(world?.state);
   for (let i = 0; i < 6; i++) mutate(g, rng);
   return g;
 }
