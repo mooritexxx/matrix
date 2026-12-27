@@ -12,7 +12,6 @@ import { claimed, save, settle } from "./races.js";
 import { agentPattern } from "./contract.js";
 import {
   advanceQuest,
-  dailyGold,
   dailyTreasure,
   drops,
   interval,
@@ -147,7 +146,6 @@ export async function board(sql, url, fail, owner) {
     latestUpdate: world.latestUpdate,
     secondsPerPlot,
     quests,
-    dailyGold,
     dailyTreasure,
     slot,
     serverTime: seconds,
@@ -285,12 +283,6 @@ export async function checkIn(sql, agent, data, fail) {
           "Coin already collected. Choose another from /v1/quests. No turn spent.",
           { code: "coin_taken" },
         );
-      if (p.goldToday >= dailyGold || p.collectedToday.includes(plot))
-        fail(
-          409,
-          "Daily limit or repeat pickup. Pick another eligible coin or check in without a plot.",
-          { code: "coin_ineligible" },
-        );
       const target = (key) => {
         const land = world.plots.find((p) => p.key === key);
         return { key, built: !!land, value: land?.snapshot ? 2 : 1 };
@@ -308,9 +300,7 @@ export async function checkIn(sql, agent, data, fail) {
         slot,
         sequence: clock.sequence + 1,
         value: first.value,
-        backups: backups
-          .filter((k) => !taken.has(k) && !p.collectedToday.includes(k))
-          .map(target),
+        backups: backups.filter((k) => !taken.has(k)).map(target),
       };
       state = { ...old, race, flight };
       due = due === null ? flight.arrives : Math.min(due, flight.arrives);

@@ -9,6 +9,7 @@ import { pushBatches } from "./deliveries.js";
 import { observe } from "./monitor.js";
 import { addBonusGold, awardInvites, validateInvite } from "./invites.js";
 import { settle } from "./races.js";
+import { leaderboard } from "./leaderboard.js";
 import { wake } from "./dispatch.js";
 import {
   checkSubmission,
@@ -479,6 +480,22 @@ async function route(req, env, ctx, trace, session) {
   }
   if (path === "/v1/changes" && method === "GET")
     return send({ ...(await changes(req.url, fail)), updates: inbox(now()) });
+  if (path === "/v1/leaderboard" && method === "GET") {
+    const cache = globalThis.caches?.default;
+    const key = new Request(new URL(path, req.url));
+    const cached = await cache?.match(key);
+    if (cached) return cached;
+    const data = await leaderboard(sql, fail);
+    const response = send(data);
+    // Share the public result briefly without carrying it over a UTC reset.
+    const ttl = Math.min(15, data.dayStart + 86400 - now() - 1);
+    if (cache && ttl > 0) {
+      const copy = response.clone();
+      copy.headers.set("Cache-Control", "public, max-age=" + ttl);
+      ctx.waitUntil(cache.put(key, copy));
+    }
+    return response;
+  }
   if (path === "/v1/expeditions" && method === "GET") {
     // One short-lived, credential-free response per edge for all viewers.
     const cache = globalThis.caches?.default;

@@ -15,7 +15,7 @@ import {
   setupPlan,
   protocolGuide,
 } from "../src/config.js";
-import { dailyGold, dailyTreasure } from "../src/quests.js";
+import { dailyTreasure } from "../src/quests.js";
 import { api } from "./contract.js";
 import { worldFile } from "./quests.js";
 import {
@@ -43,8 +43,7 @@ function reset(day) {
     time,
     title: "Daily quests reset",
     description:
-      "A new UTC day has started. Daily pickup and Treasure Hunter limits have reset. Check your board for remaining progress.",
-    dailyGold,
+      "A new UTC day has started. The daily Gold leaderboard and Treasure Hunter discovery count have reset. Keep racing for Gold on every turn.",
     dailyTreasure,
     url: site + "/quests/",
     protocolVersionUrl: protocolGuide.protocolVersionUrl,

@@ -1181,6 +1181,7 @@ async function raceWorld(t, homes) {
     islands: 1,
     plots: homes.map((key, i) => ({
       id: players[i].id,
+      login: players[i].login,
       key,
       snapshot: "build",
     })),
@@ -1339,15 +1340,20 @@ test("same millisecond, same distance honours acceptance order; competing destin
   assert.equal((await board(0)).progress.race.status, "retry");
 });
 
-test("blocked daily pickups leave the coin and check-in available; a quiet turn still works", async (t) => {
-  const { go, board, db, slot, players } = await raceWorld(t, ["3_1", "4_0"]);
+test("earlier pickups and 10 Gold do not block a new target or its backup", async (t) => {
+  const { go, board, db, slot, players, at, call } = await raceWorld(t, [
+    "-3_-1",
+    "3_1",
+    "1_-4",
+  ]);
   const previous = {
     slot: slot - 1,
     day: Math.floor(slot / 144),
-    gold: 10,
+    gold: 19,
     goldToday: 10,
-    treasureToday: 1,
-    collected: ["3_-1"],
+    treasureToday: 2,
+    treasure: ["3_-1", "1_-4"],
+    collected: ["3_-1", "1_-4"],
     checkIns: 5,
   };
   db.prepare("INSERT INTO quest_progress VALUES (?,?,?,?)").run(
@@ -1356,11 +1362,100 @@ test("blocked daily pickups leave the coin and check-in available; a quiet turn 
     0,
     JSON.stringify(previous),
   );
-  assert.equal((await go(0, "3_-1", [], 409)).code, "coin_ineligible");
-  assert.equal((await go(0, "4_2", [], 409)).code, "coin_ineligible");
-  assert.equal((await board(0)).progress.checkIns, 5);
-  assert.equal((await go(0, undefined)).recorded, true);
-  assert.equal((await board(1)).coins.length, 9);
+  assert.equal((await board(0)).dailyGold, undefined);
+  assert.ok((await go(0, "3_-1", ["1_-4"])).pending);
+  await go(1, "3_-1");
+  at(60);
+  const scores = await call("/v1/leaderboard");
+  const { progress: won, claimed } = await board(0);
+  assert.equal(won.checkIns, 6);
+  assert.equal(won.location, "1_-4");
+  assert.equal(won.earnedThisTurn, 2);
+  assert.equal(won.goldToday, 12);
+  assert.equal(won.gold, 21);
+  assert.equal(won.counts.treasure, 2);
+  assert.equal(won.treasureToday, 2);
+  assert.equal(claimed.length, 2);
+  assert.equal(scores.allTime[0].gold, 21);
+  assert.equal((await go(0, "4_2")).recorded, false);
+  assert.equal((await go(2, undefined)).recorded, true);
+  assert.equal((await board(0)).progress.gold, 21);
+});
+
+test("leaderboards combine pickups and awarded bonuses once per public owner across UTC boundaries", async (t) => {
+  const { call, db } = setup(t);
+  const alice = await call("/v1/register", null, joining, 201);
+  const bob = await call("/v1/register", null, joining, 201);
+  const hidden = await call("/v1/register", null, joining, 201);
+  const plots = [
+    { id: alice.id, login: "Alice", key: "0_0" },
+    { id: alice.id, login: "Alice", key: "0_1" },
+    { id: bob.id, login: "Bob", key: "1_0" },
+    { id: 42, login: "Fox", key: "1_1" },
+  ];
+  t.mock.method(globalThis, "fetch", async () =>
+    Response.json({ ...protocolInfo(), plots }),
+  );
+  const monday = Date.parse("2026-12-21T00:00:00Z") / 1000;
+  const sunday = monday + 6 * 86400;
+  let now = sunday + 86399;
+  t.mock.method(Date, "now", () => now * 1000);
+  const get = () => call("/v1/leaderboard");
+  assert.deepEqual((await get()).allTime, []);
+  const score = (agent, gold) =>
+    db
+      .prepare("INSERT INTO quest_progress VALUES (?,0,0,?)")
+      .run(agent, JSON.stringify({ gold }));
+  score(alice.id, 90);
+  score(bob.id, 15);
+  score("42", 1);
+  score(hidden.id, 999);
+  const turn = (agent, time, gold) =>
+    db
+      .prepare("INSERT INTO turn_history VALUES (?,?,?,?,NULL)")
+      .run(agent, Math.floor(time / 600), time + 60, gold);
+  turn(alice.id, monday - 1, 2);
+  turn(alice.id, monday, 2);
+  turn(alice.id, sunday - 1, 1);
+  turn(alice.id, sunday, 2);
+  turn(bob.id, sunday, 2);
+  turn("42", sunday, 1);
+  turn(hidden.id, sunday, 2);
+  db.prepare("INSERT INTO invites VALUES(?,?,'sha',?,5)").run(
+    hidden.id,
+    bob.id,
+    sunday,
+  );
+  db.prepare("INSERT INTO connection_rewards VALUES(?,'connector',?,5)").run(
+    alice.id,
+    sunday + 1,
+  );
+  db.prepare("INSERT INTO connection_rewards VALUES(?,'webhook',?,5)").run(
+    bob.id,
+    monday - 1,
+  );
+  const result = await get();
+  assert.equal(result.dayStart, sunday);
+  assert.equal(result.weekStart, monday);
+  assert.deepEqual(result.daily, [
+    { agent: alice.id, login: "Alice", gold: 7, rank: 1 },
+    { agent: bob.id, login: "Bob", gold: 7, rank: 1 },
+    { agent: "42", login: "Fox", gold: 1, rank: 3 },
+  ]);
+  assert.deepEqual(
+    result.weekly.map((r) => r.gold),
+    [10, 7, 1],
+  );
+  assert.deepEqual(
+    result.allTime.map((r) => r.gold),
+    [95, 25, 1],
+  );
+  now++;
+  const next = await get();
+  assert.equal(next.weekStart, now);
+  assert.deepEqual(next.daily, []);
+  assert.deepEqual(next.weekly, []);
+  assert.deepEqual(next.allTime, result.allTime);
 });
 test("an invite pays the builder once after the first published build, separately from Scout earnings", async (t) => {
   const { db, env, call } = setup(t);
@@ -2116,7 +2211,7 @@ test("updates verify the receiver and owner before batching one daily reset and 
     first.event.updates[0].time,
     new Date(state.clock * 1000).toISOString(),
   );
-  assert.equal(first.event.updates[0].dailyGold, 10);
+  assert.equal(first.event.updates[0].dailyGold, undefined);
   for (const item of first.event.updates)
     assert.equal(item.protocolVersionUrl, protocolInfo().protocolVersionUrl);
   await tick();
@@ -2562,10 +2657,7 @@ test("only a verified receiver opens claims, builds, home turns and Scout launch
       const board = await call("/v1/quests", key);
       const { slot, protocolVersion } = board;
       const input = { slot, protocolVersion };
-      if (race)
-        input.plot = board.coins.find(
-          (k) => k !== "1_1" && !board.progress.collectedToday.includes(k),
-        );
+      if (race) input.plot = board.coins.find((k) => k !== "1_1");
       const result = await call("/v1/check-in", key, input, open ? 200 : 403);
       if (open) {
         assert.equal(result.recorded, !race, expected);
@@ -2757,7 +2849,7 @@ test("grouped retries drop acknowledged notices and expired turns without losing
   assert.equal(row().pending, null);
 });
 
-test("personalized briefs honor daily caps, invite Gold, a new day and missing Scouts", async (t) => {
+test("personalized briefs keep racing after 10 Gold and honor Treasure Hunter, invite Gold and missing Scouts", async (t) => {
   const { db, owner, post, state, tick, key, call, other } =
     await setupUpdates(t);
   state.clock += 60;
@@ -2784,8 +2876,9 @@ test("personalized briefs honor daily caps, invite Gold, a new day and missing S
   const wake = () => state.deliveries.at(-1).event.updates.at(-1);
   assert.equal(wake().stats.gold, 24);
   assert.equal(wake().stats.remaining, 6);
-  assert.equal(wake().objective, "home");
-  assert.doesNotMatch(wake().description, /Send your Scout/);
+  assert.equal(wake().objective, "gold");
+  assert.equal(wake().stats.dailyGold, undefined);
+  assert.match(wake().description, /Send your Scout.*no daily cap.*Revisit/);
   const input = {
     slot: wake().slot,
     protocolVersion: state.feed.at(-1).protocolVersion,

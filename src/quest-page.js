@@ -17,6 +17,7 @@ import {
   Coins,
   LandPlot,
   Copy,
+  Trophy,
 } from "lucide";
 import { api } from "../api/contract";
 import {
@@ -27,9 +28,11 @@ import {
   pretty,
   checkInPrompt,
 } from "./config";
-import { quests, interval, slotFor, dailyGold, dailyTreasure } from "./quests";
+import { quests, interval, slotFor, dailyTreasure } from "./quests";
 
-createIcons({ icons: { ArrowLeft, Flag, CircleCheck, Coins, LandPlot, Copy } });
+createIcons({
+  icons: { ArrowLeft, Flag, CircleCheck, Coins, LandPlot, Copy, Trophy },
+});
 const $ = (id) => document.getElementById(id);
 const text = (id, value) => ($(id).textContent = value);
 const agent = $("agent"),
@@ -107,7 +110,7 @@ function showProgress(p) {
   text(
     "today",
     p
-      ? `Today · ${p.goldToday}/${dailyGold} Gold · ${p.treasureToday}/${dailyTreasure} quest coins. Resets at 00:00 UTC.`
+      ? `Today · ${p.goldToday} Gold from pickups · ${p.treasureToday}/${dailyTreasure} quest coins. Resets at 00:00 UTC.`
       : "Nine coins drop every 10 minutes.",
   );
 }
@@ -145,8 +148,87 @@ function grid() {
     cells.find((cell) => cell.href === focused)?.focus({ preventScroll: true });
 }
 
+let openLeaderboard = location.hash === "#leaderboard",
+  rankings,
+  period = "daily",
+  rankingRequest = 0;
+const periodButtons = document.querySelectorAll("[data-period]");
+const dateLabel = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+function showRankings() {
+  for (const button of periodButtons)
+    button.setAttribute(
+      "aria-pressed",
+      String(button.dataset.period === period),
+    );
+  const rows = rankings?.[period] ?? [];
+  const shortDate = (start) => dateLabel.format(start * 1000);
+  text(
+    "ranking-period",
+    !rankings
+      ? ""
+      : period === "daily"
+        ? shortDate(rankings.dayStart) + " · Resets at midnight UTC"
+        : period === "weekly"
+          ? shortDate(rankings.weekStart) +
+            " – " +
+            shortDate(rankings.weekStart + 6 * 86400) +
+            " · Resets Monday at 00:00 UTC"
+          : "Lifetime Gold across all islands",
+  );
+  $("scores").closest("table").hidden = !rows.length;
+  $("ranking-status").hidden = !!rows.length;
+  text(
+    "ranking-status",
+    rankings
+      ? "No Gold earned this period yet."
+      : "Scores unavailable. Retrying automatically.",
+  );
+  $("scores").replaceChildren(
+    ...rows.map(({ rank, agent: id, login, gold }) => {
+      const row = document.createElement("tr");
+      row.dataset.rank = rank;
+      row.insertCell().textContent = rank;
+      const link = document.createElement("a");
+      link.textContent = "@" + login;
+      link.href = "?agent=" + encodeURIComponent(id);
+      if (id === agent.value) link.setAttribute("aria-current", "true");
+      row.insertCell().append(link);
+      row.insertCell().textContent = gold.toLocaleString();
+      return row;
+    }),
+  );
+}
+for (const button of periodButtons)
+  button.onclick = () => {
+    period = button.dataset.period;
+    showRankings();
+  };
+async function refreshRankings() {
+  const request = ++rankingRequest;
+  try {
+    const res = await fetch(api + "/v1/leaderboard");
+    if (!res.ok) throw Error();
+    const data = await res.json();
+    if (request !== rankingRequest) return;
+    rankings = data;
+  } catch {
+    if (request !== rankingRequest) return;
+    rankings = null;
+  }
+  showRankings();
+  if (openLeaderboard && location.hash === "#leaderboard") {
+    $("leaderboard").scrollIntoView();
+    openLeaderboard = false;
+  }
+}
+
 async function refresh() {
   const request = ++refreshing;
+  refreshRankings();
   turn = slotFor(seconds());
   if (!$("grid").childElementCount) grid();
   try {
@@ -213,7 +295,11 @@ function selectAgent() {
     plots.find((p) => String(p.id) === agent.value);
   if (plot) {
     zone.value = String(island(coords(plot.key)[0]));
-    history.replaceState(null, "", "?agent=" + encodeURIComponent(agent.value));
+    history.replaceState(
+      null,
+      "",
+      "?agent=" + encodeURIComponent(agent.value) + location.hash,
+    );
   }
   lastTrip = undefined;
   showProgress(null);

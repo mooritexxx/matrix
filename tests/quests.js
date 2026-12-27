@@ -45,6 +45,18 @@ try {
       params = new URL(req.url()).searchParams;
     assert.equal(req.method(), "GET");
     assert.ok(!req.headers().authorization);
+    if (req.url().endsWith("/leaderboard")) {
+      const top = { rank: 1, agent: owner, login: founder.login, gold: 17 };
+      return route.fulfill({
+        json: {
+          dayStart: start,
+          weekStart: start - 86400,
+          daily: [{ ...top, gold: 12 }],
+          weekly: [{ ...top, gold: 15 }],
+          allTime: [top],
+        },
+      });
+    }
     if (req.url().endsWith("/expeditions"))
       return route.fulfill({ json: { flights: [arrival], slot, claimed } });
     return route.fulfill({
@@ -73,6 +85,23 @@ try {
     await page.locator("#invite-rewards").innerText(),
     "Includes 5 Gold from 1 invited builder.",
   );
+  for (const [period, gold] of [
+    ["Daily", "12"],
+    ["Weekly", "15"],
+    ["All-time", "17"],
+  ]) {
+    await page.getByRole("button", { name: period, exact: true }).click();
+    assert.equal(
+      await page.locator(".periods [aria-pressed=true]").innerText(),
+      period,
+    );
+    assert.equal(await page.locator("#scores td:last-child").innerText(), gold);
+    assert.equal(
+      await page.locator("#scores a[aria-current]").getAttribute("href"),
+      "?agent=" + owner,
+    );
+  }
+  assert.doesNotMatch(await page.locator("#today").innerText(), /\/10 Gold/);
   assert.equal(await page.locator("article").count(), 2);
   assert.match(
     await page.locator("details").textContent(),

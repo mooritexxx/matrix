@@ -33,21 +33,25 @@ test("nine distinct coin regions cover each entire island every nine turns", () 
     assert.equal(seen.size, 81);
   }
 });
-test("no repeated coins, no overflow, UTC reset preserves earnings and unique progress", () => {
+test("every fresh drop pays in full, including repeats, without accelerating Treasure Hunter", () => {
   let s = advanceQuest(null, 0, "1_1", 1);
-  s = advanceQuest(s, 1, "1_1", 1);
-  assert.equal(s.gold, 1);
-  assert.equal(s.location, "1_1");
-  assert.equal(advanceQuest(s, 0, "2_2", 1), s);
-  for (let i = 2; i < 10; i++) s = advanceQuest(s, i, drops(0, 0)[i - 2], 2);
+  for (let i = 1; i < 144; i++) {
+    const plot = drops(i, 0)[0];
+    s = advanceQuest(s, i, plot, 2);
+    assert.equal(advanceQuest(s, i, "2_2", 1), s);
+  }
+  assert.equal(s.gold, 287);
+  assert.equal(s.goldToday, 287);
+  assert.equal(s.checkIns, 144);
   assert.equal(s.treasureToday, 2);
-  assert.equal(s.gold, 10);
+  assert.equal(s.treasure.length, 2);
   assert.equal(progress(s, 144).goldToday, 0);
   s = advanceQuest(s, 144, "1_1", 1);
-  assert.equal(s.gold, 11);
+  assert.equal(s.gold, 288);
+  assert.equal(s.goldToday, 1);
   assert.equal(s.treasure.length, 2);
   assert.equal(s.treasureToday, 0);
-  assert.ok(s.collected.length === 1);
+  assert.deepEqual(s.collected, ["1_1"]);
 });
 test("an earned slot allows two plots, applies to direct submissions and never grants a third", (t) => {
   const dir = fs.mkdtempSync(os.tmpdir() + "/matrix-quests-");

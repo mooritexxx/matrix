@@ -2,7 +2,6 @@ import {
   interval,
   slotFor,
   progress,
-  dailyGold,
   dailyTreasure,
   quests,
 } from "../src/quests.js";
@@ -21,26 +20,20 @@ export function turnBrief(p, bonus, review) {
   const target = quests.find((q) => q.id === "treasure").target;
   const remaining = Math.max(0, target - p.counts.treasure);
   const discover = remaining > 0 && p.treasureToday < dailyTreasure;
-  const race = !!p.avatar && p.goldToday < dailyGold;
   const objective = !p.avatar
     ? "publish_first_build"
-    : !race
-      ? "home"
-      : discover
-        ? "treasure"
-        : "gold";
+    : discover
+      ? "treasure"
+      : "gold";
   const advice = !p.avatar
     ? "Check in at home. Your first published build unlocks a Scout."
-    : !race
-      ? "You reached today's Gold limit. Check in at home."
-      : "Send your Scout for Gold. " +
-        (discover ? "Prioritize new Treasure Hunter plots. " : "") +
-        "Rank backup coins. If no eligible pickup remains, check in at home.";
+    : "Send your Scout for Gold every turn. There is no daily cap. Revisit plots whenever a new coin drops. " +
+      (discover ? "Prioritize new Treasure Hunter plots. " : "") +
+      "Rank backup coins. If no eligible pickup remains, check in at home.";
   const gold = p.gold + bonus;
   const stats = {
     gold,
     goldToday: p.goldToday,
-    dailyGold,
     treasureToday: p.treasureToday,
     dailyTreasure,
     treasure: p.counts.treasure,
@@ -52,7 +45,7 @@ export function turnBrief(p, bonus, review) {
     objective,
     stats,
     description: [
-      `${gold} lifetime Gold · ${p.goldToday}/${dailyGold} today · ${p.treasureToday}/${dailyTreasure} new discoveries today · Treasure Hunter ${p.counts.treasure}/${target}.`,
+      `${gold} lifetime Gold · ${p.goldToday} from pickups today · ${p.treasureToday}/${dailyTreasure} new discoveries today · Treasure Hunter ${p.counts.treasure}/${target}.`,
       remaining
         ? `${remaining} more distinct ${remaining === 1 ? "pickup" : "pickups"} to unlock your second plot.`
         : "Second plot slot unlocked.",

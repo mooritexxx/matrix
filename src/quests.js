@@ -1,7 +1,6 @@
 // The viewer and the Worker share the board and reward rules. Only the Worker
 // advances progress, using its clock and the published registry.
 export const interval = 600;
-export const dailyGold = 10;
 export const dailyTreasure = 2;
 export const quests = [
   {
@@ -65,7 +64,8 @@ export function progress(state, slot, home = null) {
     checkIns: s.checkIns ?? 0,
     location: s.location ?? home,
     treasurePlots: s.treasure ?? [],
-    collectedToday: today ? s.collected : [],
+    // Retained for existing clients as history only. New drops are eligible.
+    collectedToday: today ? (s.collected ?? []) : [],
   };
 }
 
@@ -80,11 +80,10 @@ export function advanceQuest(old, slot, destination, value) {
   s.gold ??= 0;
   if (!destination) return s;
   s.location = destination;
-  if (value && s.goldToday < dailyGold && !s.collected.includes(destination)) {
-    const earned = Math.min(value, dailyGold - s.goldToday);
-    s.gold += earned;
-    s.goldToday += earned;
-    s.collected = [...s.collected, destination];
+  if (value) {
+    s.gold += value;
+    s.goldToday += value;
+    s.collected = [...new Set([...(s.collected ?? []), destination])];
     if (
       s.treasure.length < quests[1].target &&
       s.treasureToday < dailyTreasure &&

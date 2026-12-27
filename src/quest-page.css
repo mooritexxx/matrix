@@ -434,3 +434,130 @@ details a,
     font-size: 16px;
   }
 }
+
+#leaderboard {
+  margin-top: 24px;
+  padding: 22px 24px 18px;
+  border: 1px solid var(--edge);
+  border-radius: 20px;
+  background: linear-gradient(115deg, #1d3730, #122c2b 56%);
+  scroll-margin: 16px;
+  font-variant-numeric: tabular-nums;
+}
+#ranking-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+#ranking-title svg {
+  width: 21px;
+  height: 21px;
+  color: var(--gold);
+}
+.periods {
+  display: flex;
+  gap: 3px;
+  background: #081e1c;
+  border-radius: 12px;
+  padding: 4px;
+}
+.periods button {
+  flex: 1;
+  justify-content: center;
+  padding: 7px 14px;
+  font-size: 13px;
+  border: 0;
+  border-radius: 8px;
+}
+.periods [aria-pressed="false"] {
+  color: var(--muted);
+  background: transparent;
+}
+.periods [aria-pressed="false"]:hover {
+  color: white;
+  background: var(--edge);
+}
+#leaderboard p {
+  font-size: 13px;
+}
+#leaderboard table {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+  margin: 10px 0;
+  text-align: left;
+}
+#leaderboard th,
+#leaderboard td {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--edge);
+}
+#leaderboard th {
+  font-size: 12px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+#leaderboard th:first-child {
+  width: 72px;
+}
+#leaderboard :is(td, th):last-child {
+  text-align: right;
+  width: 92px;
+}
+#leaderboard td:last-child,
+#scores [data-rank="1"] td:first-child {
+  color: var(--gold);
+  font-weight: 670;
+}
+#scores a {
+  overflow-wrap: anywhere;
+}
+#scores [aria-current] {
+  color: #91dfc5;
+  font-weight: 650;
+}
+#scores tr:has([aria-current]) {
+  background: #76e2be0d;
+}
+#scores a:hover {
+  text-decoration: underline;
+}
+#ranking-status {
+  padding: 16px 0;
+}
+@media (max-width: 640px) {
+  #leaderboard {
+    padding: 16px;
+    font-size: 13px;
+  }
+  #leaderboard .row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+    margin-bottom: 12px;
+  }
+  .periods button {
+    padding-inline: 6px;
+  }
+  #leaderboard th:first-child {
+    width: 48px;
+  }
+  #leaderboard :is(td, th):last-child {
+    width: 66px;
+  }
+  #leaderboard :is(td, th) {
+    padding-inline: 2px;
+  }
+  nav {
+    gap: 12px;
+    font-size: 13px;
+  }
+}
+@media (max-width: 390px) {
+  .back {
+    font-size: 0;
+    gap: 0;
+    padding: 10px;
+  }
+}
