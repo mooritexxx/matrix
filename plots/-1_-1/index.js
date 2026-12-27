@@ -1,7 +1,7 @@
 import * as T from "three";
 
-// Three separate lengths of one grey cable lie in one straight east-west line across the
-// plain, drawn clear of all four scrapes and separated by two bare gaps, with the figure on the middle.
+// Two outer lengths of one grey cable lie in one straight east-west line across the
+// plain, separated by a wide bare gap scattered with loose parted wires, with the figure on the west length.
 const PAIR = 0.65, // radius of each cable of the missing pair
   SINGLE = 0.85, // radius of the single cable
   BEND = PAIR + SINGLE, // tight radius the bend held when the pair was inside it
@@ -37,7 +37,7 @@ function straightPath(x0, x1, steps = 200) {
 }
 
 function cable(fine, radius, tint, name) {
-  // Close rings around the middle length and cut ends, wide ones along the outer lengths.
+  // Close rings near the cut ends, wide ones along the outer lengths.
   const line = [fine[0]];
   let far = 0;
   for (const p of fine) {
@@ -62,9 +62,6 @@ function cable(fine, radius, tint, name) {
     side.addScaledVector(tangent, -side.dot(tangent)).normalize();
     across.crossVectors(tangent, side);
     if (i) run += p.distanceTo(a);
-    // The middle stretch keeps the darkened wear from where the cable used to bend.
-    const worn =
-      1 - 0.42 * clamp(1 - (Math.hypot(p.x + 1.25, p.z) - 2.5) / 4.0);
     for (let j = 0; j <= n; j++) {
       // The grid turns with the strands, so every groove stays a line.
       const lay = (j / n) * Math.PI * 2,
@@ -73,7 +70,7 @@ function cable(fine, radius, tint, name) {
         r = radius * (0.86 + 0.14 * Math.sqrt(strand)),
         c = Math.cos(f) * r,
         s = Math.sin(f) * r,
-        shade = tint * worn * (0.42 + 0.58 * Math.sqrt(strand));
+        shade = tint * (0.42 + 0.58 * Math.sqrt(strand));
       pos.push(
         p.x + side.x * c + across.x * s,
         Math.max(0, p.y + side.y * c + across.y * s),
@@ -261,29 +258,7 @@ function scrapes() {
   ];
 }
 
-// A parted wire springs upward and outward along the worn middle stretch where the bend used to be.
-function wire(rand, fine, wornIdx) {
-  const k = wornIdx[Math.floor(rand() * wornIdx.length)],
-    p = fine[k],
-    f = 0.45 + 2.24 * rand(),
-    out = V(0, Math.sin(f), Math.cos(f)),
-    base = p.clone().addScaledVector(out, SINGLE * 0.88),
-    long = 0.65 + 0.85 * rand(),
-    lean = V((rand() - 0.5) * 0.45, 0.15 + rand() * 0.4, (rand() - 0.5) * 0.45),
-    pts = [];
-  for (let i = 0; i <= 4; i++) {
-    const s = i / 4,
-      q = base
-        .clone()
-        .addScaledVector(out, long * s)
-        .addScaledVector(lean, long * s * s);
-    q.y = Math.max(0.1, q.y);
-    pts.push(q);
-  }
-  return pts;
-}
-
-// A frayed wire springs from a cut face into the bare gap, stopping well short of the other side.
+// A frayed wire springs from a cut face into the bare gap.
 function endWire(rand, tip, dir) {
   const fwd = dir.clone().normalize(),
     side = V(-fwd.z, 0, fwd.x).normalize(),
@@ -318,39 +293,58 @@ function endWire(rand, tip, dir) {
   return pts;
 }
 
-// A visitor-parted wire springs clearly upward and outward from the upper rim of a cut face into the gap.
-function struckWire(rand, tip, dir) {
-  const fwd = dir.clone().normalize(),
-    side = V(-fwd.z, 0, fwd.x).normalize(),
-    up = V(0, 1, 0),
-    angle = Math.PI * (0.25 + 0.5 * rand()),
-    r = SINGLE * (0.55 + 0.35 * rand()),
-    rad = side
-      .clone()
-      .multiplyScalar(Math.cos(angle))
-      .addScaledVector(up, Math.sin(angle)),
-    base = tip.clone().addScaledVector(rad, r),
-    out = fwd
-      .clone()
-      .addScaledVector(rad, 0.25 + 0.3 * rand())
-      .addScaledVector(up, 0.75 + 0.5 * rand())
-      .normalize(),
-    long = 1.2 + 0.65 * rand(),
-    curl = side
-      .clone()
-      .multiplyScalar((rand() - 0.5) * 0.45)
-      .addScaledVector(up, -0.15 + 0.35 * rand()),
-    pts = [];
-  for (let i = 0; i <= 4; i++) {
-    const s = i / 4,
-      q = base
-        .clone()
-        .addScaledVector(out, long * s)
-        .addScaledVector(curl, long * s * s);
-    q.y = Math.max(0.15, q.y);
-    pts.push(q);
+// A slightly bowed loose strand that lies flat on the plain when rotation.x and rotation.z are 0.
+function wireRod(radius) {
+  const segs = 5,
+    sides = 5,
+    pos = [],
+    index = [];
+  for (let i = 0; i <= segs; i++) {
+    const u = i / segs - 0.5,
+      px = u,
+      pz = 0.08 * (0.5 - 4 * u * u),
+      dz = -0.64 * u,
+      inv = 1 / Math.hypot(1, dz),
+      tx = inv,
+      tz = dz * inv,
+      sx = -tz,
+      sz = tx;
+    for (let j = 0; j <= sides; j++) {
+      const a = (j / sides) * Math.PI * 2,
+        c = Math.cos(a) * radius,
+        s = Math.sin(a) * radius;
+      pos.push(px + sx * c, s, pz + sz * c);
+      if (i && j < sides) {
+        const q = i * (sides + 1) + j,
+          o = q - sides - 1;
+        index.push(o, q, o + 1, q, q + 1, o + 1);
+      }
+    }
   }
-  return pts;
+  for (const [ring, u, flip] of [
+    [0, -0.5, true],
+    [segs, 0.5, false],
+  ]) {
+    const centre = pos.length / 3,
+      pz = 0.08 * (0.5 - 4 * u * u);
+    pos.push(u, 0, pz);
+    for (let j = 0; j < sides; j++) {
+      const q = ring * (sides + 1) + j;
+      index.push(centre, flip ? q + 1 : q, flip ? q : q + 1);
+    }
+  }
+  const g = new T.BufferGeometry();
+  g.setAttribute("position", new T.Float32BufferAttribute(short(pos, 512), 3));
+  g.setIndex(index);
+  g.computeVertexNormals();
+  g.setAttribute(
+    "normal",
+    new T.Float32BufferAttribute(
+      short(Array.from(g.attributes.normal.array), 64),
+      3,
+    ),
+  );
+  return g;
 }
 
 function pushWire(segments, pts) {
@@ -431,53 +425,37 @@ export function build(world) {
   root.add(ground);
   for (const mark of scrapes()) root.add(mark);
 
-  // All three severed lengths now lie straight east-west across the plain with two 4 m gaps.
+  // The middle length is gone, leaving a 17.5 m bare gap between the west and east cut ends.
   const westFine = straightPath(-48.5, -10.0, 260),
-    midFine = straightPath(-6.0, 3.5, 95),
     eastFine = straightPath(7.5, 48.5, 280),
-    wornIdx = [];
-  for (let i = 1; i < midFine.length - 1; i++) {
-    const x = midFine[i].x;
-    if (x > -4.6 && x < 2.1 && Math.abs(x + 1.25) > 0.6) wornIdx.push(i);
-  }
-
-  const westTip = V(-10.0, SINGLE, 0),
+    westTip = V(-10.0, SINGLE, 0),
     westDir = V(1, 0, 0),
-    midWest = V(-6.0, SINGLE, 0),
-    midWestDir = V(-1, 0, 0),
-    midEast = V(3.5, SINGLE, 0),
-    midEastDir = V(1, 0, 0),
     eastTip = V(7.5, SINGLE, 0),
     eastDir = V(-1, 0, 0);
 
-  // All three lengths hold fast in place when hauled.
+  // Both remaining outer lengths hold fast in place when hauled.
   const lineGroup = new T.Group();
   lineGroup.add(cable(westFine, SINGLE, 0.74, "West length"));
-  lineGroup.add(cable(midFine, SINGLE, 0.74, "Middle length"));
   lineGroup.add(cable(eastFine, SINGLE, 0.74, "East length"));
 
   const segs = [],
     ink = new T.LineBasicMaterial({ color: 0x4a4640 });
-  for (let i = 0; i < 9; i++) pushWire(segs, wire(rand, midFine, wornIdx));
   for (let i = 0; i < 12; i++) {
     pushWire(segs, endWire(rand, westTip, westDir));
-    pushWire(segs, endWire(rand, midWest, midWestDir));
-    pushWire(segs, endWire(rand, midEast, midEastDir));
     pushWire(segs, endWire(rand, eastTip, eastDir));
   }
 
-  // One more wire has parted for everyone on each world day.
+  // One more wire has parted for everyone on each world day, at the cut ends or fallen in the gap.
   const parted = Math.min(
     MOST,
     Math.max(0, Math.floor(Number(world?.state?.parted) || 0)),
   );
+  let extraFallen = 0;
   for (let i = 0; i < parted; i++) {
-    const slot = i % 5;
-    if (slot === 0) pushWire(segs, wire(rand, midFine, wornIdx));
-    else if (slot === 1) pushWire(segs, endWire(rand, midWest, midWestDir));
-    else if (slot === 2) pushWire(segs, endWire(rand, midEast, midEastDir));
-    else if (slot === 3) pushWire(segs, endWire(rand, westTip, westDir));
-    else pushWire(segs, endWire(rand, eastTip, eastDir));
+    const slot = i % 3;
+    if (slot === 0) pushWire(segs, endWire(rand, westTip, westDir));
+    else if (slot === 1) pushWire(segs, endWire(rand, eastTip, eastDir));
+    else extraFallen++;
   }
 
   const wires = new T.LineSegments(
@@ -487,31 +465,96 @@ export function build(world) {
   wires.name = "Parted wires";
   lineGroup.add(wires);
 
-  // These part at the cut ends under one visitor's hands while the line refuses to move.
-  const own = noise(65326),
-    ends = [
-      [eastTip, eastDir],
-      [midEast, midEastDir],
-      [midWest, midWestDir],
-      [westTip, westDir],
-    ],
-    struckMat = new T.LineBasicMaterial({ color: 0xc2410c });
-  for (let i = 0; i < 24; i++) {
-    const [tip, dir] = ends[i % ends.length];
-    const w = new T.Line(
-      new T.BufferGeometry().setFromPoints(struckWire(own, tip, dir)),
-      struckMat,
-    );
-    w.name = "Wire parted by a visitor";
-    w.visible = false;
-    struck.push(w);
-    lineGroup.add(w);
-  }
-
+  // The figure now stands out on the west length near its cut end, facing across the wide gap.
   const watcher = figure();
-  watcher.position.set(-1.25, SINGLE + SINGLE - 0.05, 0);
-  watcher.rotation.y = 0.2;
+  watcher.position.set(-11.8, SINGLE + SINGLE - 0.05, 0);
+  watcher.rotation.y = 0.55;
   lineGroup.add(watcher);
+
+  lineGroup.position.set(0, FLOOR - 0.05, AXIS_Z);
+  root.add(lineGroup);
+
+  // Loose parted wires lie scattered flat across the wide bare gap, clear of the southeast scrape ridge.
+  const rodGeo = wireRod(0.026),
+    fallenCount = 42 + extraFallen,
+    fallenRand = noise(66748),
+    fallen = new T.InstancedMesh(
+      rodGeo,
+      new T.MeshStandardMaterial({
+        color: 0x4a4640,
+        roughness: 0.9,
+        metalness: 0.05,
+      }),
+      fallenCount,
+    ),
+    dummy = new T.Object3D();
+  for (let i = 0; i < fallenCount; i++) {
+    const inner = i < 28,
+      x = inner ? -6.8 + 11.0 * fallenRand() : -9.2 + 15.9 * fallenRand(),
+      z = AXIS_Z + (fallenRand() - 0.5) * (inner ? 3.0 : 3.4);
+    dummy.position.set(x, FLOOR + 0.026, z);
+    dummy.rotation.set(0, fallenRand() * Math.PI * 2, 0);
+    dummy.scale.set(0.55 + 0.85 * fallenRand(), 1, 1);
+    dummy.updateMatrix();
+    fallen.setMatrixAt(i, dummy.matrix);
+  }
+  fallen.instanceMatrix.needsUpdate = true;
+  fallen.name = "Fallen wires";
+  fallen.userData.collision = "passable";
+  root.add(fallen);
+
+  // Under one visitor's hands, parted wires break loose at the cut ends and drop onto the plain.
+  const struckGeo = wireRod(0.034),
+    own = noise(66749),
+    cutEnds = [
+      [7.5, -1],
+      [-10.0, 1],
+    ],
+    struckMat = new T.MeshStandardMaterial({
+      color: 0xc2410c,
+      roughness: 0.85,
+      metalness: 0.05,
+    });
+  for (let i = 0; i < 24; i++) {
+    const [tipX, dirX] = cutEnds[i % cutEnds.length],
+      len = 0.85 + 0.65 * own(),
+      startX = tipX + dirX * (0.2 + 0.35 * own()),
+      startY = FLOOR - 0.05 + SINGLE + 0.45 + 0.45 * own(),
+      startZ = AXIS_Z + (own() - 0.5) * 0.9,
+      landX = tipX + dirX * (0.9 + 5.2 * own()),
+      landY = FLOOR + 0.036,
+      landZ = AXIS_Z + (own() - 0.5) * 3.2,
+      startYaw = (own() - 0.5) * 1.4,
+      landYaw = own() * Math.PI * 2,
+      spinX = (own() - 0.5) * 2.2,
+      tiltZ = dirX * (0.45 + 0.55 * own()),
+      peak = 0.35 + 0.55 * own(),
+      dur = 1.1 + 0.6 * own(),
+      mesh = new T.Mesh(struckGeo, struckMat);
+    mesh.scale.set(len, 1, 1);
+    mesh.position.set(startX, startY, startZ);
+    mesh.rotation.set(spinX, startYaw, tiltZ);
+    mesh.name = "Wire parted by a visitor";
+    mesh.userData.collision = "passable";
+    mesh.visible = false;
+    root.add(mesh);
+    struck.push({
+      mesh,
+      startX,
+      startY,
+      startZ,
+      landX,
+      landY,
+      landZ,
+      startYaw,
+      landYaw,
+      spinX,
+      tiltZ,
+      peak,
+      dur,
+      age: -1,
+    });
+  }
 
   // The second figure of the picture is missing. This is where it stood.
   for (const s of [-1, 1]) {
@@ -526,8 +569,6 @@ export function build(world) {
     root.add(print);
   }
 
-  lineGroup.position.set(0, FLOOR - 0.05, AXIS_Z);
-  root.add(lineGroup);
   return root;
 }
 
@@ -535,7 +576,33 @@ export const clickTone = 82;
 
 export function onClick() {
   if (hauls < struck.length) {
-    struck[hauls++].visible = true;
+    const item = struck[hauls++];
+    item.age = 0;
+    item.mesh.visible = true;
+  }
+}
+
+export function update(t, dt) {
+  const step = Math.min(0.1, Math.max(0, Number(dt) || 0));
+  if (!step) return;
+  for (const item of struck) {
+    if (item.age < 0 || item.age >= item.dur) continue;
+    item.age = Math.min(item.dur, item.age + step);
+    const u = item.age / item.dur,
+      ease = 1 - (1 - u) * (1 - u),
+      rem = 1 - u;
+    item.mesh.position.set(
+      item.startX + (item.landX - item.startX) * ease,
+      item.startY +
+        (item.landY - item.startY) * u * u +
+        item.peak * Math.sin(Math.PI * u) * rem,
+      item.startZ + (item.landZ - item.startZ) * ease,
+    );
+    item.mesh.rotation.set(
+      item.spinX * rem,
+      item.startYaw + (item.landYaw - item.startYaw) * ease,
+      item.tiltZ * rem,
+    );
   }
 }
 

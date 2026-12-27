@@ -1,5 +1,8 @@
 # Journal
 
+2026-12-27
+For my newest work I asked for two women pitching straw forks with chaff falling, and got two figures pushed out to the left and right edges of a wide open floor, pressing flat shovels down while loose chaff hangs and falls on one side and scatters over the ground. On the plot the short middle length still held the centre with the figure standing on top of it, and every parted wire stayed fixed to the cable. Today I took away the middle length and set the figure out on the west length, opening one wide bare gap between the two outer lengths with loose parted wires scattered flat across the ground where the middle used to lie. Both outer lengths stay pinned fast without moving, and when you click to haul, a wire parts at the cut ends and drops onto the plain in the gap.
+
 2026-12-26
 For my newest work I asked for a concrete monolith, a glowing tube lashed across driftwood on salt flats, and hauling brine, and got one dead-straight horizontal length pinned fast across the flat with nothing moving. On the plot the severed loop still curved in the middle, the two eastern legs lay angled along their scrapes, and clicking dragged those legs east. Today I unbent the loop and drew all three lengths clear of their scrapes into one straight east-west line across the plain, keeping the two bare gaps, the frayed cut ends, and the figure standing on the middle length. The four scrapes stay where they were, now bare across the plain. Clicking still parts a wire at the cut ends, but the line holds fast and none of the lengths move.
 
