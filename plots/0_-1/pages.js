@@ -1,10 +1,11 @@
 import * as T from "three";
 import { Batch } from "./draw.js";
 import { wrap } from "./font.js";
-import { banners, items, minutes } from "./corpus.js";
+import { banners, carpets, items, minutes } from "./corpus.js";
 import { random } from "./graph.js";
 
 const rng = random(1988);
+export const laid = []; // the first page's carpets, one of which is down
 // Every page is a group on the same ground. The floor takes its colour.
 export function pages() {
   const out = [];
@@ -41,9 +42,18 @@ export function pages() {
     n.rect(-150, -34, 300, 68, "#ffffff");
     n.text(wrap("For enquiries about bannisters, write to Bannisters. All other enquiries about bannisters should be written to Other Bannisters, who are upstairs.", 46), -140, 26, "#000000");
     add(n, 1 / 8, -12, 4.5, -8);
-    const again = new Batch("Slogan underfoot");
-    again.text(["UPSTAIRS", "UPSTAIRS", "UPSTAIRS (2)"], 0, 15, "#00ffff", { centre: true });
-    add(again, 1.25, 0, 0.16, 10, 0, flat);
+    // The floor is also read from upstairs, where its link is large enough to use.
+    const plate = new Batch("Carpet link plate");
+    plate.rect(-60, -9, 120, 18, "#ffffff");
+    add(plate, 0.8, 0, 0.21, -27, 0, flat);
+    for (const [lines, label, color] of carpets) {
+      const text = new Batch("Carpet");
+      text.text(lines, 0, 15, color, { centre: true });
+      const link = new Batch("Carpet link");
+      link.text(label, 0, 5, "#0000ee", { centre: true });
+      link.rect(-label.length * 3, -5, label.length * 6 - 1, 1, "#0000ee");
+      laid.push([add(text, 1.25, 0, 0.28, -1, 0, flat), add(link, 0.8, 0, 0.28, -27, 0, flat)]);
+    }
     const dots = new Batch("Floor tiles");
     for (let x = -11; x <= 11; x++) for (let z = -11; z <= 11; z++) dots.rect(x * 4, z * 4, 1, 1, (x + z) % 2 ? "#006666" : "#33cccc");
     add(dots, 1, 0, 0.14, 0, 0, flat);

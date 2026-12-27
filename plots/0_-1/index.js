@@ -1,7 +1,8 @@
 import * as T from "three";
-import { closers, nouns, popups as notices, slabs as anchors, slots, statuses, templates } from "./corpus.js";
+import { carpets, closers, nouns, popups as notices, slabs as anchors, slots, statuses, templates } from "./corpus.js";
 import { advanceGraph, create, links, mutate, N, pick, random, valid } from "./graph.js";
-import { pages } from "./pages.js";
+import { laid, pages } from "./pages.js";
+import { hung, sky, swap } from "./sky.js";
 import { buttonRow, message, slab, tint, titleBar } from "./draw.js";
 
 const MOST = 14; // windows open at once
@@ -23,6 +24,9 @@ let pose = null; // only known during play()
 let status = pick(random(4), statuses.length);
 let statusDue = 11;
 let closer = 0;
+let above; // what the first page shows to people upstairs
+let carpet = 0;
+let near = false; // whether somebody is standing in the room
 
 export function build(world) {
   const day = Number.isFinite(world?.day) ? world.day : 0;
@@ -40,6 +44,8 @@ export function build(world) {
     root.add(p.group);
     for (const m of p.moving) m.home = m.mesh.position.clone();
   }
+  above = sky();
+  root.add(above);
   const store = (o) => {
     o.position.set(0, 4, 0);
     o.visible = false;
@@ -85,6 +91,8 @@ function arrive(i) {
   const page = book[i];
   book.forEach((p) => (p.group.visible = p === page));
   floor.material.color.fromArray(tint(page.floor));
+  above.visible = i === 0;
+  if (i === 0) lay(carpet);
   page.variants.forEach((m, k) => (m.visible = k === seen % page.variants.length));
   for (const s of shown) s.mesh.visible = false;
   const pool = signs.map((_, k) => k);
@@ -105,7 +113,7 @@ function arrive(i) {
   // Quarter turns keep every page inside its square and roughly facing you.
   // If that leaves you facing a wall, or no link at all, try the other turns.
   // The first page never turns, so its slogan is always ahead.
-  const lay = (turn) => {
+  const hang = (turn) => {
     const [c, s] = quarters[((turn % 4) + 4) % 4];
     spots.forEach(([x, y, z, heading, size, tilt = 0], k) =>
       place(shown[k], x * c + z * s, y, z * c - x * s, heading + (turn * Math.PI) / 2, size * 1.3, tilt),
@@ -115,7 +123,7 @@ function arrive(i) {
   let best = Infinity,
     turn = facing;
   for (const k of here === 0 ? [0] : [0, 1, 3, 2]) {
-    lay(facing + k);
+    hang(facing + k);
     const ahead = shown.some((o) => {
       const p = o.mesh.position,
         a = Math.atan2(at.x - p.x, at.z - p.z) - at.yaw;
@@ -127,12 +135,17 @@ function arrive(i) {
       turn = facing + k;
     }
   }
-  lay(turn);
+  hang(turn);
   page.group.rotation.y = ((turn % 4) * Math.PI) / 2;
   const [c, s] = quarters[((turn % 4) + 4) % 4];
   slogan.mesh.position.x = -34 * s;
   slogan.mesh.position.z = -34 * c;
   for (const w of open) if (covers(w) > 0.02) position(w);
+}
+function lay(k) {
+  carpet = k;
+  laid.forEach((pair, j) => pair.forEach((m) => (m.visible = j === k)));
+  floor.material.color.fromArray(tint(carpets[k][3]));
 }
 const quarters = [[1, 0], [0, 1], [-1, 0], [0, -1]];
 // How many sight lines to the links would cross a wall with the page turned.
@@ -359,10 +372,22 @@ function touches(o, x, y, z) {
 }
 export const clickTone = 233;
 export function onClick(x, y, z) {
+  // The carpet can only be changed from upstairs. Down here it is just underfoot.
+  if (here === 0 && !near && y < 0.3 && Math.abs(x) < 48 && Math.abs(z + 27) < 7.2) return lay((carpet + 1) % carpets.length);
   const w = [...open].reverse().find((o) => touches(o, x, y, z));
   if (w) return close(w);
   const s = shown.find((o) => touches(o, x, y, z));
-  if (s) navigate(s.to);
+  if (s) return navigate(s.to);
+  if (here !== 0) return;
+  const h = hung.find((o) => touches(o, x, y, z));
+  if (h) swap(h, pick2(hung, h));
+}
+const pick2 = (list, not) => {
+  const rest = list.filter((o) => o !== not);
+  return rest[pick(rng, rest.length)];
+};
+export function onVisit(visiting) {
+  near = visiting;
 }
 
 // Buttons 1-3 are this page's links. While windows are open, one of the two
