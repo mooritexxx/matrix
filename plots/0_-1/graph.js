@@ -1,0 +1,99 @@
+import { frames, nouns } from "./corpus.js";
+export const N = 14;
+export function random(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+export const pick = (rng, n) => Math.floor(rng() * n);
+
+export function label([f, n]) {
+  const s = frames[f].replace("_", nouns[n]);
+  return s.length <= 18 ? s : nouns[n];
+}
+function drift(old, rng) {
+  // Change one half of the label and leave the other.
+  for (let i = 0; i < 20; i++) {
+    const next = rng() < 0.5 ? [pick(rng, frames.length), old[1]] : [old[0], pick(rng, nouns.length)];
+    if (frames[next[0]].length - 1 + nouns[next[1]].length <= 18 && label(next) !== label(old)) return next;
+  }
+  return [0, pick(rng, nouns.length)];
+}
+function chord(rng, i) {
+  return (i + 1 + pick(rng, N - 1)) % N;
+}
+// ring is a tour of every page. Whatever else changes, each page keeps its
+// link to the next one on the tour, so every page can reach every other.
+export function create(rng) {
+  const g = { v: 1, ring: [...Array(N).keys()], chords: [], labels: [], slot: [] };
+  for (let i = N - 1; i > 0; i--) {
+    const j = pick(rng, i + 1);
+    [g.ring[i], g.ring[j]] = [g.ring[j], g.ring[i]];
+  }
+  for (let i = 0; i < N; i++) {
+    g.chords.push([chord(rng, i), chord(rng, i)]);
+    g.slot.push(pick(rng, 3));
+    const set = [];
+    for (let k = 0; k < 3; k++) set.push(drift([0, pick(rng, nouns.length)], rng));
+    g.labels.push(set);
+    distinct(g, i, rng);
+  }
+  return g;
+}
+function distinct(g, i, rng) {
+  const l = g.labels[i];
+  for (let k = 1; k < 3; k++)
+    while (l.slice(0, k).some((o) => label(o) === label(l[k]))) l[k] = drift(l[k], rng);
+}
+const whole = (v, n) => Number.isInteger(v) && v >= 0 && v < n;
+export function valid(g) {
+  try {
+    return (
+      g.v === 1 &&
+      g.ring.length === N &&
+      new Set(g.ring).size === N &&
+      g.ring.every((v) => whole(v, N)) &&
+      [g.chords, g.labels, g.slot].every((a) => a.length === N) &&
+      g.slot.every((v) => whole(v, 3)) &&
+      g.chords.every((c, i) => c.length === 2 && c.every((v) => whole(v, N) && v !== i)) &&
+      g.labels.every(
+        (l) =>
+          l.length === 3 &&
+          l.every(([f, n]) => whole(f, frames.length) && whole(n, nouns.length)) &&
+          new Set(l.map(label)).size === 3,
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+export const onward = (g, i) => g.ring[(g.ring.indexOf(i) + 1) % N];
+// The three links on page i as [destination, label].
+export function links(g, i) {
+  const to = [...g.chords[i]];
+  to.splice(g.slot[i], 0, onward(g, i));
+  return to.map((d, k) => [d, label(g.labels[i][k])]);
+}
+export function mutate(g, rng, near = pick(rng, N)) {
+  const a = pick(rng, N),
+    b = pick(rng, N);
+  [g.ring[a], g.ring[b]] = [g.ring[b], g.ring[a]];
+  for (const i of [near, pick(rng, N), pick(rng, N)]) {
+    g.chords[i][pick(rng, 2)] = chord(rng, i);
+    g.slot[i] = pick(rng, 3);
+    const k = pick(rng, 3);
+    g.labels[i][k] = drift(g.labels[i][k], rng);
+    distinct(g, i, rng);
+  }
+}
+// Once per published day the saved links drift from wherever they had got to.
+export function advanceGraph(world) {
+  const rng = random((world?.day ?? 0) * 104729 + 17);
+  const g = valid(world?.state) ? JSON.parse(JSON.stringify(world.state)) : create(random(1988));
+  for (let i = 0; i < 6; i++) mutate(g, rng);
+  return g;
+}
