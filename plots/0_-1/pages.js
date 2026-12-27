@@ -13,6 +13,7 @@ export function pages() {
     group.name = name;
     const moving = [],
       variants = [],
+      spots = [], // places a link can live: [x, height, z, heading, size, tilt]
       walls = []; // [x1, z1, x2, z2] of anything big enough to hide a link
     const add = (batch, px, x = 0, y = 0, z = 0, ry = 0, rx = 0) => {
       // Layers are a pixel apart, which is a metre or more on giant floor text.
@@ -23,12 +24,13 @@ export function pages() {
       group.add(m);
       return m;
     };
-    make(add, moving, variants, walls);
-    out.push({ name, group, floor, moving, variants, walls });
+    make(add, moving, variants, walls, spots);
+    out.push({ name, group, floor, moving, variants, walls, spots });
   }
   const flat = -Math.PI / 2;
 
-  page("Stairs", "#008080", (add, moving, variants) => {
+  page("Stairs", "#008080", (add, moving, variants, walls, spots) => {
+    spots.push([-29, 3, 18, 0.5, 1.6], [29, 3, 8, -0.6, 1.6], [0, 9, -29, 0, 2.2], [24, 33, -29, 0, 2.4], [-32, 2.5, -18, 0.6, 1.6], [14, 2, -12, -0.2, 1.2], [-22, 52, -29, 0, 2.4]);
     const say = (lines, color) => {
       const b = new Batch("Slogan", true);
       b.text(lines, 0, 30, color, { centre: true, depth: 2, z: 0 });
@@ -47,7 +49,7 @@ export function pages() {
     add(dots, 1, 0, 0.14, 0, 0, flat);
   });
 
-  page("Table", "#c0c0c0", (add, moving, variants, walls) => {
+  page("Table", "#c0c0c0", (add, moving, variants, walls, spots) => {
     const b = new Batch("Cells", true),
       t = new Batch("Cell contents");
     const words = ["n/a", "14", "yes", "14", "east", "0.6", "Pell", "-", "14", "(see 3)", "oats", "nil"];
@@ -58,6 +60,8 @@ export function pages() {
           tall = rng() < 0.3 && !(c === 3 && r > 3) ? [4, 9, 30][(r + c) % 3] : 0;
         for (const [dx, dz, w, d] of [[0, -6, 12, 0.5], [0, 6, 12, 0.5], [-6, 0, 0.5, 12], [6, 0, 0.5, 12]])
           b.box(x + dx, tall / 2 + 0.375, z + dz, w, tall + 0.5, d, tall ? "#808080" : "#ffffff");
+        // Links stand in the cells, or on top of the taller ones.
+        if ((r * 7 + c) % 5 === 1 && Math.abs(c - 3) < 3) spots.push([x, tall + 2.5, z, -x / 40, 1.3]);
         if (tall) walls.push([x - 6, z - 6, x + 6, z + 6], [x - 6, z + 6, x + 6, z - 6]);
         t.text(words[(r * 5 + c * 3) % words.length], x * 8, -z * 8 + 4, r ? "#000000" : "#000080", { centre: true, size: 2 });
       }
@@ -65,7 +69,8 @@ export function pages() {
     add(t, 1 / 8, 0, 0.14, 0, 0, flat);
   });
 
-  page("Rules", "#ffffff", (add, moving) => {
+  page("Rules", "#ffffff", (add, moving, variants, walls, spots) => {
+    spots.push([0, 2.5, -34, 0, 1.1], [0, 2.5, 38, 0, 1.1], [0, 8, 2, 0, 1.1], [-27, 4, 6, 0.9, 2], [28, 5, -14, -0.9, 2], [-28, 12, -30, 0.6, 2.2]);
     const colours = ["#808080", "#000000", "#c0c0c0", "#ff0000", "#808080", "#0000ff"];
     for (const side of [-1, 1]) {
       const b = new Batch("Horizontal rules", true);
@@ -80,7 +85,8 @@ export function pages() {
     add(t, 1 / 8, 0, 6, -44);
   });
 
-  page("Form", "#66cc33", (add) => {
+  page("Form", "#66cc33", (add, moving, variants, walls, spots) => {
+    spots.push([-3.2, 1.2, -9, 0.2, 0.9], [3.6, 2.4, -10, -0.2, 0.9], [32, 16, -39, -0.4, 2.2], [-34, 2.5, 26, 0.8, 1.8], [-30, 2.5, -38, 0.4, 2]);
     const b = new Batch("A form");
     b.rect(-62, -52, 124, 104, "#c0c0c0");
     b.text(["FORM 9 (SHORT)", "", "[ ] left", "[x] other left", "[ ] both, in turn", "", "Reason: gravel", "", "       ( Send )"], -54, 46, "#000000");
@@ -93,7 +99,8 @@ export function pages() {
     add(t, 1, 0, 0.14, 0, 0, flat);
   });
 
-  page("Sentence", "#000080", (add, moving, variants) => {
+  page("Sentence", "#000080", (add, moving, variants, walls, spots) => {
+    spots.push([-27, 3, -22, 0.6, 1.8], [27, 3, 14, -0.7, 1.8], [-26, 12, 18, 0.8, 2], [24, 4, -32, -0.4, 2], [0, 18, -40, 0, 2], [-2, 2, 30, 0, 1]);
     const say = (s, color) => {
       const b = new Batch("Sentence", true);
       b.text(s, 0, 7, color, { centre: true, depth: 1, z: 0 });
@@ -112,7 +119,8 @@ export function pages() {
     add(d, 0.875, 0, 24, -44);
   });
 
-  page("List", "#ffffcc", (add, moving, variants) => {
+  page("List", "#ffffcc", (add, moving, variants, walls, spots) => {
+    spots.push([31, 4, -10, -0.4, 1.8], [-31, 4, -6, 0.4, 1.8], [28, 26, -16, -0.3, 2.2], [-30, 2.5, 28, 0.8, 1.6], [30, 2.5, 26, -0.9, 1.6], [-30, 46, -16, 0.3, 2.4]);
     const b = new Batch("List");
     b.text(items, -72, 206, "#000000");
     for (let i = 0; i < items.length; i++) b.rect(-84, 200 - i * 10, 4, 4, i % 3 ? "#000000" : "#ff0000", 1);
@@ -128,7 +136,8 @@ export function pages() {
     }
   });
 
-  page("Banners", "#333333", (add, moving) => {
+  page("Banners", "#333333", (add, moving, variants, walls, spots) => {
+    spots.push([-28, 4, 12, 0.6, 1.8, 0.12], [28, 8, -6, -0.6, 2, -0.1], [0, 3, -30, 0, 2], [-22, 24, -28, 0.3, 2.4, 0.1], [26, 3, 28, -0.9, 1.6], [4, 14, 4, 0, 1.5, -0.12]);
     const colours = [["#ff0000", "#ffff00"], ["#ffffff", "#0000ff"], ["#00ff00", "#000000"], ["#000080", "#ffffff"], ["#ffff00", "#ff0000"], ["#ff99cc", "#660066"]];
     banners.forEach((s, i) => {
       const [back, ink] = colours[i % 6];
@@ -148,7 +157,8 @@ export function pages() {
     });
   });
 
-  page("Frames", "#808080", (add, moving) => {
+  page("Frames", "#808080", (add, moving, variants, walls, spots) => {
+    spots.push([0, 3, -38, 0, 1.2], [-30, 3, 4, 0.7, 1.8], [34, 49, -19, -0.4, 2], [24, 3, 18, -0.8, 1.7], [0, 20, 6, 0, 1.4], [-28, 30, -26, 0.4, 2.2]);
     const colours = ["#c0c0c0", "#ffffff", "#808080", "#000000"];
     for (let k = 0; k < 7; k++) {
       const s = 44 - k * 6,
@@ -167,7 +177,8 @@ export function pages() {
     add(t, 1 / 16, 0, 2.5, -40);
   });
 
-  page("Map", "#99ccff", (add, moving, variants, walls) => {
+  page("Map", "#99ccff", (add, moving, variants, walls, spots) => {
+    spots.push([-30, 14, 20, 0.7, 1.8], [30, 15, 14, -0.7, 1.8], [0, 17, -32, 0, 2.2], [-32, 18, -26, 0.5, 2], [8, 13, 2, 0, 1.5], [28, 20, -34, -0.4, 2]);
     const land = new Batch("Regions", true);
     const colours = ["#ffcc99", "#ccff99", "#ffff99", "#ff9999", "#cc99ff"];
     let x = -8,
@@ -191,7 +202,8 @@ export function pages() {
     });
   });
 
-  page("Ladders", "#996633", (add) => {
+  page("Ladders", "#996633", (add, moving, variants, walls, spots) => {
+    spots.push([-13, 14, -13, 0, 1.3, 0.05], [12, 26, -19, 0, 1.6, -0.05], [-30, 8, 4.8, 0.3, 1.4], [30, 3, -38, -0.3, 2], [-34, 30, -35, 0.3, 2.2], [28, 2.5, 22, -0.8, 1.6]);
     for (const [x, z, h, c] of [[-13, -14, 120, "#ffffff"], [12, -20, 90, "#ffff00"], [-34, -36, 60, "#ff9999"], [30, -40, 140, "#99ccff"], [3, 8, 14, "#ffffff"], [-30, 4, 30, "#00ff00"]]) {
       const b = new Batch("Ladder", true);
       b.box(-3, h / 2, 0, 0.5, h, 0.5, c).box(3, h / 2, 0, 0.5, h, 0.5, c);
@@ -204,7 +216,8 @@ export function pages() {
     add(t, 1 / 8, 0, 3.5, -8);
   });
 
-  page("Counter", "#000000", (add, moving) => {
+  page("Counter", "#000000", (add, moving, variants, walls, spots) => {
+    spots.push([-26, 3, 16, 0.8, 1.8], [27, 3, 12, -0.8, 1.8], [0, 20, -30, 0, 2.2], [0, 2.5, -22, 0, 1.4], [-30, 20, -18, 0.6, 2], [24, 2.5, 32, -1, 1.5]);
     const digits = "0000004";
     [...digits].forEach((d, i) => {
       const b = new Batch("Digit", true);
@@ -218,7 +231,8 @@ export function pages() {
     add(t, 1 / 12, 0, 1.8, -8);
   });
 
-  page("Wallpaper", "#ffccff", (add, moving) => {
+  page("Wallpaper", "#ffccff", (add, moving, variants, walls, spots) => {
+    spots.push([-27, 3, -8, 0.5, 1.8], [28, 3, 8, -0.7, 1.8], [0, 3, -30, 0, 1.8], [0, 30, -10, 0, 2.2], [-26, 3, 30, 0.9, 1.6], [24, 20, -32, -0.3, 2.2]);
     const art = ["..####..", ".#....#.", ".#....##", ".#....##", ".#....#.", "..####..", ".######."];
     for (let k = 0; k < 3; k++) {
       const b = new Batch("Wallpaper cups");
@@ -237,7 +251,8 @@ export function pages() {
     add(t, 1 / 16, 3, 2, 12);
   });
 
-  page("Minutes", "#cccc99", (add, moving, variants, walls) => {
+  page("Minutes", "#cccc99", (add, moving, variants, walls, spots) => {
+    spots.push([-22, 2, 2, 0.5, 1.4], [24, 2.5, -6, -0.3, 1.6], [-4, 2.5, -40, 0, 2.2], [7, 1.6, 21, -0.25, 0.9], [-32, 3, 30, 0.9, 1.8], [32, 3, 18, -0.9, 1.8]);
     minutes.forEach((s, i) => {
       const b = new Batch("Minutes");
       b.rect(-88, 0, 176, 200, "#000000", -1).rect(-87, 1, 174, 198, i === 2 ? "#ffffcc" : "#ffffff", 0);
@@ -253,7 +268,8 @@ export function pages() {
     });
   });
 
-  page("Lake", "#669966", (add, moving) => {
+  page("Lake", "#669966", (add, moving, variants, walls, spots) => {
+    spots.push([0, 2.5, -14, 0, 1.8], [-32, 3, -34, 0.5, 2], [31, 3, 6, -0.7, 1.7], [-30, 2.5, 24, 0.8, 1.6], [8, 2.2, -42, 0, 2], [34, 3, -30, -0.6, 1.9]);
     const l = new Batch("The smaller lake");
     l.rect(-30, -18, 60, 36, "#0000ff").rect(-26, -22, 52, 44, "#0000ff");
     add(l, 1, 0, 0.14, -14, 0, flat);

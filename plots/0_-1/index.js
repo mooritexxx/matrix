@@ -4,7 +4,8 @@ import { advanceGraph, create, links, mutate, N, pick, random, valid } from "./g
 import { pages } from "./pages.js";
 import { buttonRow, message, slab, tint, titleBar } from "./draw.js";
 
-const MOST = 8;
+const MOST = 14; // windows open at once
+const USUAL = 11;
 let book, floor, graph, rng, seed;
 let here = 0;
 let clock = 0;
@@ -74,25 +75,6 @@ export function build(world) {
   return root;
 }
 
-// Where each page keeps its three links, seen from where you arrive:
-// [angle to the left, distance, height, size, tilt]. Always ahead of you, never
-// hidden, with one close to straight ahead.
-const layouts = [
-  [[0.5, 10, 1.4, 0.7], [0, 12, 3.1, 0.8], [-0.45, 14, 5.2, 0.9]], // Stairs: going up
-  [[0.55, 9, 1.1, 0.5], [0, 9, 1.1, 0.5], [-0.55, 9, 1.1, 0.5]], // Table: one row
-  [[0, 12, 4.1, 0.8], [0, 12, 2.7, 0.8], [0, 12, 1.3, 0.8]], // Rules: a menu
-  [[0.2, 6, 1, 0.4], [-0.15, 6.5, 1.6, 0.4], [0.05, 7, 2.2, 0.4]], // Form: small, together
-  [[0.55, 9, 1.5, 0.6], [0.05, 11, 2.9, 0.7], [-0.35, 8, 1.3, 0.5]], // Sentence
-  [[0.3, 11, 3.8, 0.8], [0.15, 11, 2.6, 0.8], [0, 11, 1.4, 0.8]], // List: indented
-  [[0.45, 11, 3.6, 0.9, 0.12], [-0.4, 12, 5.2, 0.9, -0.1], [0.05, 9, 1.5, 0.7]], // Banners
-  [[0, 8, 1.1, 0.4], [0, 13, 3, 0.9], [0, 19, 6.6, 1.8]], // Frames: one behind another
-  [[0.6, 9, 2.4, 0.6], [-0.05, 12, 4.4, 0.8], [-0.5, 8, 1.6, 0.6]], // Map: signposts
-  [[-0.1, 10, 1.2, 0.7, 0.06], [-0.12, 10, 3, 0.7, -0.06], [-0.08, 10, 4.8, 0.7, 0.05]], // Ladders
-  [[0.7, 10, 2, 0.6], [0, 10, 2, 0.6], [-0.7, 10, 2, 0.6]], // Counter: an arc
-  [[0.4, 10, 5, 0.7], [0, 10, 3.2, 0.7], [-0.4, 10, 1.4, 0.7]], // Wallpaper: coming down
-  [[0.6, 7, 0.9, 0.4], [0, 7, 0.9, 0.4], [-0.6, 7, 0.9, 0.4]], // Minutes: footnotes
-  [[0, 18, 5, 1.6], [0.5, 8, 1.3, 0.5], [-0.45, 8, 1.3, 0.5]], // Lake: one large, two small
-];
 const entrance = { x: 0, y: 0.125, z: 36, yaw: 0 }; // where Walk begins
 // The slogan on the first page, which windows should also try not to cover.
 const slogan = { w: 84, h: 56, mesh: { position: { x: 0, y: 46, z: -34 }, rotation: { z: 0 } } };
@@ -107,36 +89,45 @@ function arrive(i) {
   for (const s of shown) s.mesh.visible = false;
   const pool = signs.map((_, k) => k);
   const at = pose ?? entrance;
-  // Sometimes mirrored, and never the same link in the same spot by habit.
-  const flip = rng() < 0.5 ? -1 : 1,
-    spots = [...layouts[i]];
+  // Three places on this page, well apart, so there is something to walk to.
+  const spots = [];
+  const apart = (a) => spots.every((b) => Math.hypot(a[0] - b[0], a[2] - b[2]) > 24);
+  const left = [...page.spots].sort(() => rng() - 0.5);
+  while (spots.length < 3) {
+    const k = Math.max(0, left.findIndex(apart));
+    spots.push(left.splice(k, 1)[0]);
+  }
   shown = links(graph, i).map(([to]) => {
     const s = signs[pool.splice(pick(rng, pool.length), 1)[0]];
-    const [left, distance, height, scale, tilt = 0] = spots.splice(pick(rng, spots.length), 1)[0];
-    const size = scale * 1.15;
-    const a = at.yaw + left * flip + (rng() - 0.5) * 0.08;
-    // Near the edge of the plot the whole arrangement comes closer instead.
-    let near = 1;
-    const out = (n) =>
-      Math.max(Math.abs(at.x - Math.sin(a) * distance * n), Math.abs(at.z - Math.cos(a) * distance * n)) + (s.full?.w ?? s.w) * size * n / 2 > 49;
-    while (near > 0.45 && out(near)) near -= 0.05;
-    const far = distance * near;
-    place(s, at.x - Math.sin(a) * far, 1 + (height - 1) * near, at.z - Math.cos(a) * far, a, size * near, tilt * flip);
     s.to = to;
     return s;
   });
   // Quarter turns keep every page inside its square and roughly facing you.
-  // If that puts something large in front of the links, try the other turns.
+  // If that leaves you facing a wall, or no link at all, try the other turns.
+  // The first page never turns, so its slogan is always ahead.
+  const lay = (turn) => {
+    const [c, s] = quarters[((turn % 4) + 4) % 4];
+    spots.forEach(([x, y, z, heading, size, tilt = 0], k) =>
+      place(shown[k], x * c + z * s, y, z * c - x * s, heading + (turn * Math.PI) / 2, size * 1.3, tilt),
+    );
+  };
   const facing = Math.round(at.yaw / (Math.PI / 2));
   let best = Infinity,
     turn = facing;
-  for (const k of [0, 1, 3, 2]) {
-    const n = hidden(page.walls, facing + k, at);
+  for (const k of here === 0 ? [0] : [0, 1, 3, 2]) {
+    lay(facing + k);
+    const ahead = shown.some((o) => {
+      const p = o.mesh.position,
+        a = Math.atan2(at.x - p.x, at.z - p.z) - at.yaw;
+      return Math.cos(a) > 0.85;
+    });
+    const n = hidden(page.walls, facing + k, at) + (ahead ? 0 : 3);
     if (n < best) {
       best = n;
       turn = facing + k;
     }
   }
+  lay(turn);
   page.group.rotation.y = ((turn % 4) * Math.PI) / 2;
   const [c, s] = quarters[((turn % 4) + 4) % 4];
   slogan.mesh.position.x = -34 * s;
@@ -150,11 +141,14 @@ function hidden(walls, turn, at) {
   const [c, s] = quarters[((turn % 4) + 4) % 4];
   const local = (x, z) => [x * c - z * s, x * s + z * c];
   const [ax, az] = local(at.x, at.z);
+  // Every link at three points, then the view straight ahead, which counts most.
+  const sights = shown.flatMap((o) =>
+    [-0.4, 0, 0.4].map((f) => [o.mesh.position.x + Math.cos(o.yaw) * o.w * f, o.mesh.position.z - Math.sin(o.yaw) * o.w * f, 1]),
+  );
+  for (const a of [-0.4, 0, 0.4]) sights.push([at.x - Math.sin(at.yaw + a) * 12, at.z - Math.cos(at.yaw + a) * 12, 3]);
   let count = 0;
-  for (const o of shown)
-    for (const f of [-0.4, 0, 0.4]) {
-      const p = o.mesh.position;
-      const [bx, bz] = local(p.x + Math.cos(o.yaw) * o.w * f, p.z - Math.sin(o.yaw) * o.w * f);
+  for (const [x, z, weight] of sights) {
+      const [bx, bz] = local(x, z);
       const side = (px, pz, qx, qz, rx, rz) => (qx - px) * (rz - pz) - (qz - pz) * (rx - px) > 0;
       if (
         walls.some(
@@ -163,7 +157,7 @@ function hidden(walls, turn, at) {
             side(x1, z1, x2, z2, ax, az) !== side(x1, z1, x2, z2, bx, bz),
         )
       )
-        count++;
+        count += weight;
     }
   return count;
 }
@@ -193,45 +187,70 @@ function place(o, x, y, z, yaw, size = 1, roll = 0) {
   o.mesh.visible = true;
 }
 // Windows arrive in front of you, or around the entrance if nobody is known.
-// They crowd round the links without sitting on them, looking wider each try.
-function position(w) {
+// Most windows open somewhere in the room and wait to be found. The rest come
+// to you, from any side. None likes to sit on a link or on another window.
+function position(w, personal = rng() < 0.35) {
   const at = pose ?? entrance;
   let best = Infinity,
     spot;
-  for (let i = 0; i < 24 && best > 0; i++) {
-    const a = at.yaw + (rng() - 0.5) * (0.9 + i * 0.07),
-      size = [1, 0.75, 1, 1.25, 4][pick(rng, i < 12 ? 5 : 2)],
-      r = size > 2 ? 20 + rng() * 6 : 4 + rng() * 3;
-    const y = at.y + (1 + rng() * (1.6 + i * 0.1)) * size;
-    const next = [at.x - Math.sin(a) * r, y, at.z - Math.cos(a) * r, a, size, rng() < 0.3 ? tidy((rng() - 0.5) * 0.3) : 0];
+  for (let i = 0; i < 24 && best > 0.02; i++) {
+    let x, z, y, size;
+    if (personal) {
+      const a = at.yaw + (rng() - 0.5) * 3.6,
+        r = 5 + rng() * 5;
+      size = 0.75 + rng() * 0.6;
+      x = at.x - Math.sin(a) * r;
+      z = at.z - Math.cos(a) * r;
+      y = at.y + 1 + rng() * 2.2;
+    } else {
+      x = rng() * 88 - 44;
+      z = rng() * 88 - 44;
+      const d = Math.hypot(x - at.x, z - at.z);
+      if (d < 12) continue;
+      size = Math.min(4, (d / 11) * (0.7 + rng() * 0.6));
+      y = (1.2 + rng() * 1.2) * size + (rng() < 0.3 ? rng() * 14 : 0);
+    }
+    const heading = Math.atan2(at.x - x, at.z - z) + (rng() - 0.5) * 0.5;
+    const next = [x, y, z, heading, tidy(size), rng() < 0.3 ? tidy((rng() - 0.5) * 0.3) : 0];
     place(w, ...next);
-    const n = covers(w);
+    const n = covers(w) + crowds(w);
     if (n < best) {
       best = n;
       spot = next;
     }
   }
+  if (!spot) return position(w, true);
   place(w, ...spot);
   w.drift = rng() < 0.25 ? 0.1 + rng() * 0.25 : 0;
 }
+// The patch of view an object takes up from where you are standing.
+function seen(o) {
+  const at = pose ?? entrance,
+    p = o.mesh.position,
+    d = Math.max(0.5, Math.hypot(p.x - at.x, p.z - at.z)),
+    roll = Math.abs(o.mesh.rotation.z);
+  return { d, a: Math.atan2(at.x - p.x, at.z - p.z), e: (p.y - at.y - 1.72) / d, w: Math.atan((o.w + roll * o.h) / 2 / d), h: (o.h + roll * o.w) / 2 / d };
+}
+// The share of l that lies behind m.
+function overlap(l, m) {
+  const turn = Math.abs(Math.atan2(Math.sin(l.a - m.a), Math.cos(l.a - m.a))),
+    across = Math.min(2 * l.w, 2 * m.w, l.w + m.w - turn),
+    up = Math.min(2 * l.h, 2 * m.h, l.h + m.h - Math.abs(l.e - m.e));
+  return across > 0 && up > 0 ? (across * up) / (4 * l.w * l.h) : 0;
+}
+function crowds(w) {
+  const m = seen(w);
+  let sum = 0;
+  for (const o of open) if (o !== w) sum += Math.min(1, overlap(m, seen(o))) * 0.5;
+  return sum;
+}
 // How much of the links a window hides from where you are standing.
 function covers(w) {
-  const at = pose ?? entrance;
-  const seen = (o) => {
-    const p = o.mesh.position,
-      d = Math.max(0.5, Math.hypot(p.x - at.x, p.z - at.z)),
-      roll = Math.abs(o.mesh.rotation.z);
-    return { d, a: Math.atan2(at.x - p.x, at.z - p.z), e: (p.y - at.y - 1.72) / d, w: Math.atan((o.w + roll * o.h) / 2 / d), h: (o.h + roll * o.w) / 2 / d };
-  };
   const m = seen(w);
   let sum = 0;
   for (const s of here === 0 ? [...shown, slogan] : shown) {
     const l = seen(s);
-    if (l.d < m.d) continue;
-    const turn = Math.abs(Math.atan2(Math.sin(l.a - m.a), Math.cos(l.a - m.a))),
-      across = Math.min(2 * l.w, l.w + m.w - turn),
-      up = Math.min(2 * l.h, l.h + m.h - Math.abs(l.e - m.e));
-    if (across > 0 && up > 0) sum += (across * up) / (4 * l.w * l.h);
+    if (l.d > m.d) sum += overlap(l, m) * (s === slogan ? 4 : 1);
   }
   return sum;
 }
@@ -285,12 +304,12 @@ export function update(t, dt) {
   }
   clock += dt;
   if (clock > due) {
-    due = clock + (open.length < 3 ? 1.5 : 5) + rng() * 4;
-    if (open.length < 6) spawn();
+    due = clock + (open.length < 6 ? 0.7 : 4) + rng() * (open.length < 6 ? 0.8 : 4);
+    if (open.length < USUAL) spawn();
     else {
       // One that was left behind comes to find you.
       const old = open.shift();
-      position(old);
+      position(old, true);
       open.push(old);
     }
   }
@@ -302,12 +321,22 @@ export function update(t, dt) {
     statusDue = clock + 11;
     status = (status + 1 + pick(rng, statuses.length - 1)) % statuses.length;
   }
-  for (const w of open)
+  for (const w of open) {
+    if (pose) {
+      // Windows keep turning, unhurriedly, to face whoever is here.
+      const p = w.mesh.position;
+      if (Math.hypot(pose.x - p.x, pose.z - p.z) > 2) {
+        const off = Math.atan2(pose.x - p.x, pose.z - p.z) - w.yaw;
+        const turn = Math.atan2(Math.sin(off), Math.cos(off));
+        if (Math.abs(turn) > 0.25) place(w, p.x, p.y, p.z, w.yaw + Math.sign(turn) * Math.max(1 / 64, 0.6 * dt), w.w / w.full.w, w.mesh.rotation.z);
+      }
+    }
     if (w.drift) {
       const p = w.mesh.position,
         top = 40 + w.h;
       p.y = p.y < top ? p.y + w.drift * dt : p.y;
     }
+  }
   for (const { mesh, home, kind, by } of book[here].moving) {
     const s = Math.sin(clock * 0.5 + home.x) * by;
     if (kind === "bob") mesh.position.y = tidy(home.y + s);
@@ -348,10 +377,18 @@ function offers() {
   }
   return list;
 }
+// The close button takes whichever window is most in your way.
+function foremost() {
+  const rank = (w) => {
+    const v = seen(w);
+    return v.d * (1.6 - Math.cos(v.a - pose.yaw));
+  };
+  return open.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+}
 export function play(player) {
   pose = player;
   const hit = offers().find((o) => player.pressed.includes(o.text));
-  if (hit?.close) close(open[open.length - 1]);
+  if (hit?.close) close(foremost());
   else if (hit) navigate(hit.to);
   return { actions: offers().map((o) => o.text), status: statuses[status] };
 }

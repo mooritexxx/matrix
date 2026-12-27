@@ -111,6 +111,8 @@ export function slab(text, index) {
   b.rect(-Math.floor(w / 2), -8, w, 16, back, 0);
   b.text(text, 0, 5, blue, { centre: true });
   b.rect(-Math.floor((text.length * 6) / 2), -5, text.length * 6 - 1, 1, blue, 1);
+  // The same again on the back, so a link can be read from either side.
+  for (const [x, y, z, w1, h, d, color] of b.cells.filter((c) => c[2] > 0)) b.cells.push([-x, y, -z, -w1, h, d, color]);
   const px = 1 / 16;
   return { mesh: b.mesh(px), w: w * px, h: 16 * px };
 }
