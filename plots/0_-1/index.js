@@ -587,7 +587,7 @@ export function update(t, dt) {
       p.y = p.y < top ? p.y + w.drift * dt : p.y;
     }
   }
-  sway(dt, pose);
+  sway(dt);
   move(dt);
   animate(dt);
   for (const { mesh, home, kind, by, rate, phase } of [book[here], ...over].flatMap((p) => p.moving)) {

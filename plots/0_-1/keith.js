@@ -18,8 +18,7 @@ const TALL = 2.1, // times the size of the figures above
 export const REACH = 16.5; // how far any of Keith gets from the middle
 export const HEIGHT = 30;
 const group = new T.Group();
-let clock = 0,
-  yaw = 0;
+let clock = 0;
 export const keith = { group, x: 0, z: 0 };
 export function hatch() {
   const cells = new Map();
@@ -55,6 +54,10 @@ export function hatch() {
     const buried = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].every(([a, c, d]) => cells.has(key(i + a, j + c, k + d)));
     if (!buried) b.box(i, j + 0.5, k, 1, 1, 1, ink);
   }
+  // A name badge, flat against the chest.
+  const dot = 1 / 12;
+  b.box(0, 4.5, 8.4, 35 * dot, 13 * dot, 0.8, "#cc0000");
+  b.text("KEITH", -14.5 * dot, 4.5 + 3.5 * dot, "#ffffff", { size: dot, z: 8.8, depth: 0.1 });
   group.add(b.mesh(BLOCK));
   leave();
   return group;
@@ -63,22 +66,15 @@ export function leave() {
   group.visible = false;
   group.position.set(0, 4, 0);
 }
-const toward = (at) => Math.atan2(at.x - keith.x, at.z - keith.z);
+// Keith faces whoever has just arrived, and does not turn round after that.
 export function stand(x, z, at) {
   Object.assign(keith, { x, z });
   group.position.set(x, 0.5, z);
-  yaw = toward(at);
+  group.rotation.y = Math.atan2(at.x - x, at.z - z);
   group.visible = true;
-  sway(0, null);
 }
-// Keith does not hurry.
-export function sway(dt, at) {
+export function sway(dt) {
   if (!group.visible) return;
   clock += dt;
-  if (at && Math.hypot(at.x - keith.x, at.z - keith.z) > REACH) {
-    const off = toward(at) - yaw,
-      turn = Math.atan2(Math.sin(off), Math.cos(off));
-    if (Math.abs(turn) > 0.1) yaw += Math.sign(turn) * Math.min(0.3 * dt, Math.abs(turn));
-  }
-  group.rotation.set(0, yaw, Math.sin(clock * 0.9) * 0.015);
+  group.rotation.z = Math.sin(clock * 0.9) * 0.015;
 }
