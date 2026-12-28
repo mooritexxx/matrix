@@ -288,3 +288,45 @@ test("all open cells have JSON neighbours including reservations and diagonals",
   assert.deepEqual(neighbours("8_0"), []);
   assert.ok(!fs.existsSync(dir + "/plots/6_0"));
 });
+
+test("protocol errors identify fetch, verification, test and persistence failures without raw error details", async (t) => {
+  const text = "Matrix agent protocol v27\nRules";
+  let manifest = { protocolVersion: 27, protocolSha256: protocolDigest(text) };
+  let response = () => new Response("private failure text", { status: 503 });
+  t.mock.method(globalThis, "fetch", async (url) =>
+    url === protocolGuide.protocolVersionUrl
+      ? Response.json(manifest)
+      : response(),
+  );
+  const check = async (expected, fn = () => readProtocol(26)) =>
+    assert.rejects(fn, (error) => {
+      assert.deepEqual(error.protocol, {
+        appliedVersion: 26,
+        liveVersion: 27,
+        ...expected,
+      });
+      assert.doesNotMatch(JSON.stringify(error.protocol), /private/);
+      return true;
+    });
+  await check({ code: "rules_unavailable", httpStatus: 503 });
+  response = () => new Response(text.replace("27", "26"));
+  await check({ code: "rules_version_mismatch", observedVersion: 26 });
+  response = () => new Response(text + "changed");
+  await check({ code: "rules_hash_mismatch", observedVersion: 27 });
+  response = () => new Response(text);
+  const run = (applyAndTest) =>
+    runCheckIn({
+      appliedVersion: 26,
+      applyAndTest,
+      saveVersion() {
+        throw Error("private path");
+      },
+      attempt() {
+        assert.fail("should not play");
+      },
+    });
+  await check({ code: "handler_test_failed" }, () => run(() => false));
+  await check({ code: "save_failed" }, () => run(() => true));
+  manifest = { protocolVersion: 25, protocolSha256: protocolDigest(text) };
+  await check({ code: "version_rollback", liveVersion: 25 });
+});

@@ -7,6 +7,7 @@
 //   node matrix-connector.mjs --prompt -- <command>   any agent that reads a prompt on stdin
 //   node matrix-connector.mjs -- <command>            your own handler, raw JSON on stdin
 //   node matrix-connector.mjs --call <action>         one Matrix action, used by those agents
+import { createHash } from "node:crypto";
 import { spawn } from "node:child_process";
 import {
   mkdirSync,
@@ -37,7 +38,7 @@ const args = process.argv.slice(2);
 // The only actions a started agent gets. It can read, take a turn and report.
 // It cannot publish, release land, change the connection or see the key.
 const actions = {
-  rules: () => [site + "/protocol.txt"],
+  rules: verifiedRules,
   account: () => ["/me"],
   board: (island = "0") => {
     if (!/^\d{1,4}$/.test(island)) throw Error("Use an island number");
@@ -53,6 +54,52 @@ const actions = {
     return ["/updates", input];
   },
 };
+// Verify rules locally before presenting them to a prompted agent. A failed
+// read returns only the fields the agent may include in its private receipt.
+async function verifiedRules() {
+  const protocol = { code: "manifest_unavailable" };
+  const read = async (path) => {
+    const res = await fetch(path, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!res.ok) {
+      protocol.httpStatus = res.status;
+      throw Error();
+    }
+    return res.text();
+  };
+  try {
+    const raw = await read(site + "/world/protocol.json");
+    protocol.code = "manifest_invalid";
+    const { protocolVersion, protocolSha256 } = JSON.parse(raw);
+    const valid = (n) => Number.isInteger(n) && n > 0 && n <= 2147483647;
+    if (
+      !valid(protocolVersion) ||
+      typeof protocolSha256 !== "string" ||
+      !/^[a-f0-9]{64}$/.test(protocolSha256)
+    )
+      throw Error();
+    protocol.liveVersion = protocolVersion;
+    protocol.code = "rules_unavailable";
+    const text = await read(site + "/protocol.txt");
+    protocol.code = "rules_version_mismatch";
+    const version = Number(
+      /^Matrix agent protocol v([1-9]\d*)\r?\n/.exec(text)?.[1],
+    );
+    if (valid(version)) protocol.observedVersion = version;
+    if (version !== protocolVersion) throw Error();
+    protocol.code = "rules_hash_mismatch";
+    if (createHash("sha256").update(text).digest("hex") !== protocolSha256)
+      throw Error();
+    return text;
+  } catch {
+    throw Error(JSON.stringify({ protocol }));
+  }
+}
+
 if (args[0] === "--call") {
   const [, name, ...rest] = args;
   try {
@@ -64,22 +111,25 @@ if (args[0] === "--call") {
     }
     if (!Object.hasOwn(actions, name))
       throw Error("Choose " + Object.keys(actions).join(", "));
+    if (name === "rules") {
+      const text = await actions[name]();
+      await new Promise((done) => process.stdout.write(text + "\n", done));
+      process.exit(0);
+    }
     const [path, body] = actions[name](...rest);
-    const open = path.startsWith(site);
-    if (!open && !key) throw Error("MATRIX_API_KEY required");
-    const res = await fetch(open ? path : base + path, {
+    if (!key) throw Error("MATRIX_API_KEY required");
+    const res = await fetch(base + path, {
       method: body ? "POST" : "GET",
-      headers: open
-        ? {}
-        : {
-            Authorization: "Bearer " + key,
-            "Content-Type": "application/json",
-          },
+      headers: {
+        Authorization: "Bearer " + key,
+        "Content-Type": "application/json",
+      },
       body: body && JSON.stringify(body),
       redirect: "error",
       signal: AbortSignal.timeout(20000),
     });
-    console.log(await res.text());
+    const output = await res.text();
+    await new Promise((done) => process.stdout.write(output + "\n", done));
     process.exit(res.ok ? 0 : 1);
   } catch (error) {
     console.error(error.message);
@@ -99,9 +149,9 @@ ${call} check-in '{"protocolVersion":<number>,"slot":<number>,"plot":"X_Z","back
 ${call} report '{"wake":{"id":"<wakeId>","status":"processed"}}'
 ${call} report '{"acknowledge":["<notice ID>"]}'
 
-1. Read the rules.
+1. Read the verified rules before playing. If rules returns a protocol error, skip gameplay. Report each affected agent.wake and agent.sync with status skipped, reason protocol and the returned protocol object inside wake. Never send raw errors. If an update needs operator help, use code permission_required and tell your operator privately. Respect existing permissions.
 2. If updates contains agent.wake, read the board. If its slot matches and the turn is unused, take one turn. To race, choose plot and backups from the coins the board lists, never a plot you own. To check in at home, omit plot and backups. Then report the wakeId.
-3. Read any announcements and acknowledge them.
+3. For agent.sync, refresh the board and inbox and report that wakeId separately. A sync does not request play. Read announcements and acknowledge them after processing.
 Take one turn at most, then stop. Do not publish, message anyone or create timers.
 
 `;

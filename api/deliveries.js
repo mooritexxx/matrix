@@ -1,3 +1,4 @@
+import { protocolReport } from "./protocol-failures.js";
 import { deliverLink } from "./connector.js";
 import { scoutHomes } from "../src/scouts.js";
 import { slotFor } from "../src/quests.js";
@@ -57,6 +58,8 @@ async function dispatch(sql, env, row, now, feed, owners, homes) {
     ...(turn ? [turn.item] : []),
   ];
   if (!items.length) return finish(...skipped);
+  const runs = items.filter((item) => item.wakeId);
+  for (const item of runs) item.protocolReport = protocolReport;
 
   // A changed bundle needs a fresh delivery ID. Individual IDs survive
   // regrouping, acknowledgements, turn expiry and independent retry limits.
@@ -68,7 +71,6 @@ async function dispatch(sql, env, row, now, feed, owners, homes) {
   );
   const event =
     previous.fingerprint === fingerprint ? previous.event : crypto.randomUUID();
-  const runs = items.filter((item) => item.wakeId);
   await sql.batch([
     sql(
       "UPDATE delivery_batches SET fingerprint=?,event=? WHERE agent=? AND lease=?",

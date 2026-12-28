@@ -1,3 +1,4 @@
+import { protocolFields } from "./protocol-failures.js";
 import { api, maxBody } from "./contract.js";
 import { site, platformsGuide } from "../src/config.js";
 import {
@@ -86,7 +87,7 @@ const tools = {
   matrix_report: {
     title: "Acknowledge Matrix messages",
     description:
-      "Marks processed announcements as read, or reports how a wake was handled. Send either acknowledge or wake.",
+      "Marks processed announcements as read, or reports how a wake was handled. Send either acknowledge or wake. For a protocol skip or failure include wake.protocol with the cause and known versions.",
     annotations: write,
     inputSchema: object({
       acknowledge: {
@@ -100,6 +101,7 @@ const tools = {
           id: { type: "string", description: "The private wakeId." },
           status: { type: "string", enum: ["processed", "skipped", "failed"] },
           reason: { type: "string" },
+          protocol: object(protocolFields, ["code"]),
         },
         ["id", "status"],
       ),

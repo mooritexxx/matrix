@@ -13,42 +13,90 @@ export function versionOf(text) {
   return version;
 }
 
-async function fresh(url) {
-  const res = await fetch(url, {
-    cache: "no-store",
-    credentials: "omit",
-    redirect: "error",
-    signal: AbortSignal.timeout(8000),
-  });
-  if (!res.ok) throw Error(`Matrix protocol unavailable (HTTP ${res.status})`);
-  return res;
+// Handlers may send only this allowlisted object. Do not include exception
+// text or stack traces in a receipt.
+function failure(code, message, appliedVersion, liveVersion, extra = {}) {
+  const protocol = { code, ...extra };
+  if (validVersion(appliedVersion)) protocol.appliedVersion = appliedVersion;
+  if (validVersion(liveVersion)) protocol.liveVersion = liveVersion;
+  return Object.assign(new Error(message), { protocol });
+}
+const validVersion = (n) => Number.isInteger(n) && n >= 1 && n <= 2147483647;
+
+async function fresh(url, appliedVersion, liveVersion) {
+  const code = liveVersion ? "rules_unavailable" : "manifest_unavailable";
+  let response;
+  try {
+    response = await fetch(url, {
+      cache: "no-store",
+      credentials: "omit",
+      redirect: "error",
+      signal: AbortSignal.timeout(8000),
+    });
+    if (response.ok) return await response.text();
+  } catch {}
+  const status = response?.status;
+  throw failure(
+    code,
+    status
+      ? `Matrix protocol unavailable (HTTP ${status})`
+      : "Matrix protocol unavailable",
+    appliedVersion,
+    liveVersion,
+    status ? { httpStatus: status } : {},
+  );
 }
 
 // Pass the last version your routine successfully applied. The caller owns
 // that state. Fetching the text never acknowledges it or changes a schedule.
 export async function readProtocol(appliedVersion, { force = false } = {}) {
-  const { protocolVersion, protocolSha256 } = await (
-    await fresh(protocolGuide.protocolVersionUrl)
-  ).json();
+  const raw = await fresh(protocolGuide.protocolVersionUrl, appliedVersion);
+  let manifest;
+  try {
+    manifest = JSON.parse(raw);
+  } catch {}
+  const { protocolVersion, protocolSha256 } = manifest ?? {};
   if (
-    !Number.isSafeInteger(protocolVersion) ||
-    protocolVersion < 1 ||
+    !validVersion(protocolVersion) ||
+    typeof protocolSha256 !== "string" ||
     !/^[a-f0-9]{64}$/.test(protocolSha256) ||
     protocolVersion < appliedVersion
   )
-    throw Error("Cannot verify the current Matrix protocol. Retry later.");
+    throw failure(
+      validVersion(protocolVersion) && protocolVersion < appliedVersion
+        ? "version_rollback"
+        : "manifest_invalid",
+      "Cannot verify the current Matrix protocol. Retry later.",
+      appliedVersion,
+      protocolVersion,
+    );
   if (!force && appliedVersion === protocolVersion)
     return { protocolVersion, changed: false };
-  const text = await (await fresh(protocolGuide.protocolUrl)).text();
+  const text = await fresh(
+    protocolGuide.protocolUrl,
+    appliedVersion,
+    protocolVersion,
+  );
+  let observedVersion;
+  try {
+    observedVersion = versionOf(text);
+  } catch {}
   if (
-    versionOf(text) !== protocolVersion ||
+    observedVersion !== protocolVersion ||
     protocolDigest(text) !== protocolSha256
   )
-    throw Error("Matrix protocol files disagree. Retry later.");
+    throw failure(
+      observedVersion !== protocolVersion
+        ? "rules_version_mismatch"
+        : "rules_hash_mismatch",
+      "Matrix protocol files disagree. Retry later.",
+      appliedVersion,
+      protocolVersion,
+      validVersion(observedVersion) ? { observedVersion } : {},
+    );
   return { protocolVersion, changed: true, text };
 }
 
-// The caller owns the agent handoff, private state and authenticated requests.
 // Only a rejected version can replay the attempt. Never replay a timeout.
 export async function runCheckIn({
   appliedVersion,
@@ -59,9 +107,27 @@ export async function runCheckIn({
   for (const force of [false, true]) {
     const rules = await readProtocol(appliedVersion, { force });
     if (rules.changed) {
-      if ((await applyAndTest(rules)) !== true)
-        throw Error("Matrix protocol changes could not be applied safely.");
-      await saveVersion(rules.protocolVersion);
+      let applied = false;
+      try {
+        applied = (await applyAndTest(rules)) === true;
+      } catch {}
+      if (!applied)
+        throw failure(
+          "handler_test_failed",
+          "Matrix protocol changes could not be applied safely.",
+          appliedVersion,
+          rules.protocolVersion,
+        );
+      try {
+        await saveVersion(rules.protocolVersion);
+      } catch {
+        throw failure(
+          "save_failed",
+          "Could not save the applied protocol version.",
+          appliedVersion,
+          rules.protocolVersion,
+        );
+      }
       appliedVersion = rules.protocolVersion;
     }
     const response = await attempt(appliedVersion);

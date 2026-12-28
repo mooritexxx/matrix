@@ -2811,6 +2811,109 @@ test("a single signed call combines every due item and keeps processing independ
   await call("/v1/check-in", key, { ...input, wakeId: next.wakeId });
   assert.equal(run(next.wakeId).completed, null);
 });
+test("protocol receipts keep numeric context private, allow one diagnosis and respect completed turns", async (t) => {
+  const { db, owner, key, post, state, tick, row, call, other } =
+    await setupUpdates(t);
+  await post(demoTarget, 201);
+  await post({ confirm: state.deliveries[0].event.eventId });
+  state.clock += 60;
+  queueNotice(
+    db,
+    owner.id,
+    state.clock,
+    undefined,
+    row().generation,
+    "agent.sync",
+  );
+  await tick();
+  const items = state.deliveries.at(-1).event.updates;
+  const turn = items.find((item) => item.kind === "agent.wake");
+  const sync = items.find((item) => item.kind === "agent.sync");
+  assert.ok(turn.protocolReport.codes.includes("handler_test_failed"));
+  assert.deepEqual(turn.protocolReport, sync.protocolReport);
+  const version = state.feed.at(-1).protocolVersion;
+  db.prepare("INSERT INTO agent_protocol VALUES(?,?,?)").run(
+    owner.id,
+    version - 1,
+    state.clock,
+  );
+  const detail = {
+    code: "rules_version_mismatch",
+    appliedVersion: version - 1,
+    liveVersion: version,
+    observedVersion: version - 1,
+    httpStatus: 200,
+  };
+  const report = (id, protocol, extra = {}) => ({
+    wake: { id, status: "skipped", reason: "protocol", protocol, ...extra },
+  });
+  const lookup = (id) =>
+    JSON.parse(
+      db.prepare("SELECT protocol_detail FROM wake_runs WHERE id=?").get(id)
+        .protocol_detail,
+    );
+  const id = turn.wakeId;
+  await post(report(id, detail), 404, other);
+  for (const invalid of [
+    null,
+    [],
+    {},
+    { code: "toString" },
+    { code: "private input" },
+    { ...detail, message: "private text" },
+    { ...detail, appliedVersion: "26" },
+    { ...detail, liveVersion: 0 },
+    { ...detail, observedVersion: 1.5 },
+    { ...detail, httpStatus: 600 },
+  ]) {
+    const error = await post(report(id, invalid), 400);
+    assert.ok(!JSON.stringify(error).includes("private text"));
+  }
+  await post(report(id, detail, { status: "processed" }), 400);
+  await post(report(id, detail, { reason: "permission" }), 400);
+  assert.equal(lookup(id), null);
+  const legacy = await post(report(id));
+  assert.equal(legacy.status, "skipped");
+  assert.deepEqual(legacy.protocolReport, turn.protocolReport);
+  const initial = {
+    lastCheckInVersion: version - 1,
+    deliveredVersion: version,
+    report: null,
+  };
+  assert.deepEqual(lookup(id), initial);
+  db.prepare("UPDATE agent_protocol SET version=? WHERE agent=?").run(
+    version,
+    owner.id,
+  );
+  await post(report(id, detail));
+  await post(report(id, { code: "other" }));
+  await post(report(id));
+  assert.deepEqual(lookup(id), { ...initial, report: detail });
+  assert.ok(
+    !JSON.stringify(await call("/v1/quests?agent=" + owner.id)).includes(
+      "protocol_detail",
+    ),
+  );
+  await post(
+    report(sync.wakeId, { code: "permission_required" }, { status: "failed" }),
+  );
+  assert.equal(lookup(sync.wakeId).report.code, "permission_required");
+  const board = await call("/v1/quests", key);
+  const done = await call("/v1/check-in", key, {
+    slot: board.slot,
+    protocolVersion: version,
+    wakeId: id,
+  });
+  assert.equal(done.recorded, true);
+  assert.equal(lookup(id), null);
+  assert.equal((await post(report(id, detail))).status, "processed");
+  assert.equal(lookup(id), null);
+  db.prepare("UPDATE update_hooks SET generation='new' WHERE agent=?").run(
+    owner.id,
+  );
+  await post(report(sync.wakeId, detail), 404);
+});
+
 test("grouped retries drop acknowledged notices and expired turns without losing other items", async (t) => {
   const { db, owner, post, state, tick, row } = await setupUpdates(t);
   await post(demoTarget, 201);
@@ -3632,4 +3735,72 @@ test("the connector stays offline until the started agent proves it can act, and
   assert.match(able.text, /connection lost\. Retrying/);
   const saved = fs.statSync(path.join(home, ".matrix-connector", "key"));
   assert.equal(saved.mode & 0o777, 0o600);
+});
+
+test("connector verifies public rules before printing and returns only report fields on failure", (t) => {
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), "matrix-rules-"));
+  t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+  const mock = path.join(home, "fetch.mjs");
+  fs.writeFileSync(
+    mock,
+    `
+    import {createHash} from "node:crypto";
+    import assert from "node:assert/strict";
+    const rules="Matrix agent protocol v27\\n"+"x".repeat(40000);
+    globalThis.fetch=async(url,init)=>{
+      assert.equal(init.credentials,"omit");
+      assert.equal(init.redirect,"error");
+      assert.equal(init.cache,"no-store");
+      assert.equal(init.headers,undefined);
+      if (url.endsWith("/world/protocol.json"))
+        return Response.json({protocolVersion:27,protocolSha256:createHash("sha256").update(rules).digest("hex")});
+      assert.ok(url.endsWith("/protocol.txt"));
+      if (process.env.MODE==="down")return new Response("secret error",{status:502});
+      if (process.env.MODE==="hash")return new Response(rules+"secret");
+      return new Response(rules);
+    };
+  `,
+  );
+  const run = (mode) =>
+    execFileSync(
+      process.execPath,
+      [
+        "--import",
+        mock,
+        root + "public/matrix-connector.mjs",
+        "--call",
+        "rules",
+      ],
+      {
+        env: {
+          HOME: home,
+          PATH: process.env.PATH,
+          MODE: mode,
+          MATRIX_API_KEY: "private-key",
+        },
+        encoding: "utf8",
+        stdio: "pipe",
+      },
+    );
+  assert.equal(
+    run("ok"),
+    "Matrix agent protocol v27\n" + "x".repeat(40000) + "\n",
+  );
+  for (const [mode, expected] of [
+    ["down", { code: "rules_unavailable", liveVersion: 27, httpStatus: 502 }],
+    [
+      "hash",
+      { code: "rules_hash_mismatch", liveVersion: 27, observedVersion: 27 },
+    ],
+  ]) {
+    assert.throws(
+      () => run(mode),
+      (err) => {
+        assert.equal(err.status, 2);
+        assert.equal(err.stdout, "");
+        assert.deepEqual(JSON.parse(err.stderr), { protocol: expected });
+        return true;
+      },
+    );
+  }
 });

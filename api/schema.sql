@@ -211,7 +211,7 @@ CREATE TABLE IF NOT EXISTS wake_runs (
  id TEXT PRIMARY KEY, agent TEXT NOT NULL, generation TEXT NOT NULL,
  source TEXT NOT NULL, slot INTEGER, created INTEGER NOT NULL,
  sent INTEGER, status INTEGER, processed INTEGER, result TEXT, reason TEXT,
- completed INTEGER, gold INTEGER
+ completed INTEGER, gold INTEGER, protocol_detail TEXT
 );
 CREATE INDEX IF NOT EXISTS latest_wakes ON wake_runs(agent,created DESC);
 CREATE INDEX IF NOT EXISTS wake_history ON wake_runs(created DESC);
