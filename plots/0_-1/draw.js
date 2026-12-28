@@ -115,11 +115,15 @@ export function buttonRow(buttons, scheme) {
 export function slab(text, index) {
   const w = text.length * 6 + 9;
   const back = ["#ffffff", "#ffffcc", "#c0c0c0"][index % 3];
-  const blue = index % 4 === 3 ? "#800080" : "#0000ee";
   const b = new Batch("Link: " + text);
   b.rect(-Math.floor(w / 2), -8, w, 16, back, 0);
-  b.text(text, 0, 5, blue, { centre: true });
-  b.rect(-Math.floor((text.length * 6) / 2), -5, text.length * 6 - 1, 1, blue, 1);
-  const px = 1 / 16;
-  return { mesh: b.both().mesh(px), w: w * px, h: 16 * px };
+  // The writing is separate, so that it can change colour.
+  const t = new Batch("Writing: " + text);
+  t.text(text, 0, 5, "#0000ee", { centre: true });
+  t.rect(-Math.floor((text.length * 6) / 2), -5, text.length * 6 - 1, 1, "#0000ee", 1);
+  const px = 1 / 16,
+    mesh = b.mesh(px),
+    ink = t.both().mesh();
+  mesh.add(ink);
+  return { mesh, ink, w: w * px, h: 16 * px };
 }

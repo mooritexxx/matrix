@@ -1,7 +1,7 @@
 import * as T from "three";
 import { Batch } from "./draw.js";
 import { wrap } from "./font.js";
-import { banners, items, minutes } from "./corpus.js";
+import { banners, choices, items, minutes } from "./corpus.js";
 import { random } from "./graph.js";
 
 const rng = random(1988);
@@ -49,14 +49,16 @@ export function pages() {
   }
   const flat = -Math.PI / 2;
 
-  page("Stairs", "#008080", (add, moving, variants, walls, spots) => {
+  page("Stairs", "#008080", (add, moving, variants, walls, spots, extra) => {
     spots.push([-29, 3, 18, 0.5, 1.6], [29, 3, 8, -0.6, 1.6], [0, 9, -29, 0, 2.2], [24, 33, -29, 0, 2.4], [-32, 2.5, -18, 0.6, 1.6], [14, 2, -12, -0.2, 1.2], [-22, 52, -29, 0, 2.4]);
-    const say = (lines, color) => {
-      const b = new Batch("Slogan", true);
+    const say = (lines, color, name = "Slogan") => {
+      const b = new Batch(name, true);
       b.text(lines, 0, 30, color, { centre: true, depth: 2, z: 0 });
       return add(b, 2, 0, 14, -34);
     };
     variants.push(say(["WE HAVE", "ALREADY", "BEGUN"], "#ff99cc"), say(["THE", "STAIRS", "AGREE"], "#ffff00"), say(["PLEASE", "BE", "SEATED"], "#ff99cc"));
+    // Kept back for anyone who has seen every room.
+    extra.last = variants.push(say(["WE HAVE", "ALREADY", "FINISHED"], "#ff99cc", "Slogan, last")) - 1;
     const n = new Batch("Pensions notice");
     n.rect(-150, -34, 300, 68, "#ffffff");
     n.text(wrap("For enquiries about bannisters, write to Bannisters. All other enquiries about bannisters should be written to Other Bannisters, who are upstairs.", 46), -140, 26, "#000000");
@@ -108,10 +110,14 @@ export function pages() {
   page("Form", "#66cc33", (add, moving, variants, walls, spots, extra) => {
     const b = new Batch("A form");
     b.rect(-62, -52, 124, 104, "#c0c0c0");
-    b.text(["FORM 9 (SHORT)", "", "[ ] left", "[x] other left", "[ ] both, in turn", "", "Reason: gravel", "", "       ( Send )"], -54, 46, "#000000");
-    // The same again on the back, for anyone arriving from behind it.
-    for (const [x, y, z, w, h, d, ink] of [...b.cells]) b.cells.push([z ? x : -x, y, -z - 0.1, -w, h, d, ink]);
-    extra.form = { mesh: add(b, 1 / 16, 0, 3.6, -9), w: 7.75, h: 6.5 };
+    b.text(["FORM 9 (SHORT)", "", ...choices.map((c) => "[ ] " + c), "", "Reason: gravel", "", "       ( Send )"], -54, 46, "#000000");
+    // The mark can be moved from one box to another.
+    const x = new Batch("Mark on the form");
+    x.text("x", -48, 26, "#000000", { z: 2 });
+    const mesh = add(b.both(), 1 / 16, 0, 3.6, -9),
+      mark = x.both().mesh();
+    mesh.add(mark);
+    extra.form = { mesh, mark, w: 7.75, h: 6.5 };
     const s = new Batch("Signpost", true);
     s.box(0, 9, 0, 0.25, 18, 0.25, "#ffffff").box(0, 18, 0, 3, 0.25, 0.25, "#ffffff");
     add(s, 1, 38, 0, -40);

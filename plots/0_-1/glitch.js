@@ -17,7 +17,9 @@ const tidy = (v) => Math.round(v * 64) / 64;
 const loose = new Set(); // everything that is not as it was built
 const matrix = new T.Matrix4(),
   spin = new T.Quaternion(),
-  corner = new T.Vector3();
+  turn = new T.Euler(),
+  corner = new T.Vector3(),
+  sized = new T.Vector3();
 
 // Measured once, while there is time.
 export function remember(book) {
@@ -40,7 +42,8 @@ export function remember(book) {
     }
   }
 }
-function put(mesh, [x, y, z, rx, ry, rz, sx, sy, sz]) {
+export const loosen = (mesh) => loose.add(mesh);
+export function put(mesh, [x, y, z, rx, ry, rz, sx, sy, sz]) {
   mesh.position.set(x, y, z);
   mesh.rotation.set(rx, ry, rz);
   mesh.scale.set(sx, sy, sz);
@@ -64,16 +67,17 @@ export function mend(book) {
 
 // The space something takes up, given where it is and how it is turned.
 export function extent({ min, max }, [x, y, z, rx, ry, rz, sx, sy, sz]) {
-  matrix.compose(corner.set(x, y, z), spin.setFromEuler(new T.Euler(rx, ry, rz)), new T.Vector3(sx, sy, sz));
-  const lo = [Infinity, Infinity, Infinity],
-    hi = [-Infinity, -Infinity, -Infinity];
-  for (let i = 0; i < 8; i++) {
-    corner.set(i & 1 ? max[0] : min[0], i & 2 ? max[1] : min[1], i & 4 ? max[2] : min[2]).applyMatrix4(matrix);
-    corner.toArray().forEach((v, k) => {
-      lo[k] = Math.min(lo[k], v);
-      hi[k] = Math.max(hi[k], v);
-    });
-  }
+  matrix.compose(corner.set(x, y, z), spin.setFromEuler(turn.set(rx, ry, rz)), sized.set(sx, sy, sz));
+  const m = matrix.elements,
+    lo = [m[12], m[13], m[14]],
+    hi = [m[12], m[13], m[14]];
+  for (let k = 0; k < 3; k++)
+    for (let j = 0; j < 3; j++) {
+      const a = m[j * 4 + k] * min[j],
+        b = m[j * 4 + k] * max[j];
+      lo[k] += Math.min(a, b);
+      hi[k] += Math.max(a, b);
+    }
   return [lo, hi];
 }
 // Nothing may leave the plot or go under it: that stops the whole program.
@@ -229,23 +233,25 @@ export function wear(page, wrong, floor) {
       mesh.material.color.fromArray(tint(hex));
       loose.add(mesh);
     }
-    if (kind === "over") {
-      const { group, variants } = w.other;
-      group.visible = true;
-      group.rotation.y = (w.turn * Math.PI) / 2;
-      group.scale.setScalar(w.size);
-      // Every floor lies at its own height, or the lettering would flicker.
-      group.position.y = 0.14 * (1 - w.size) + 0.0625 * w.k;
-      variants.forEach((m, k) => (m.visible = k === 0));
-      for (const c of w.other.wrong)
-        if (c.kind === "colour" && c.mesh.parent === group) {
-          c.mesh.material.color.fromArray(tint(c.hex));
-          loose.add(c.mesh);
-        }
-      over.push(w.other);
-    }
+    if (kind === "over") lay(w.other, w, over);
   }
   return over;
+}
+// Puts one room on top of another.
+export function lay(other, { turn, size, k }, over) {
+  const { group, variants } = other;
+  group.visible = true;
+  group.rotation.y = (turn * Math.PI) / 2;
+  group.scale.setScalar(size);
+  // Every floor lies at its own height, or the lettering would flicker.
+  group.position.y = 0.14 * (1 - size) + 0.0625 * k;
+  variants.forEach((m, k) => (m.visible = k === 0));
+  for (const c of other.wrong)
+    if (c.kind === "colour" && c.mesh.parent === group) {
+      c.mesh.material.color.fromArray(tint(c.hex));
+      loose.add(c.mesh);
+    }
+  over.push(other);
 }
 // All is well again, apart from three things.
 export function forgive(book, except, rng) {

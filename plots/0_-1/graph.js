@@ -15,6 +15,22 @@ export function label([f, n]) {
   const s = frames[f].replace("_", nouns[n]);
   return s.length <= 18 ? s : nouns[n];
 }
+// One for each of the frames in the corpus, in the same order.
+export const verbs = [
+  "bring", "smaller", "reply", "more", "reply", "taller",
+  "reply", "reply", "reply", "weight", "turn",
+  "schools", "decline", "north", "reply", "second",
+  "damp", "also", "crowd", "without", "reply", "scatter",
+  "late", "reply", "floor", "rename",
+];
+// A few nouns do the same thing whatever is to be done about them.
+export const special = { weather: "snow", variations: "spin", margarine: "yellow", applause: "jump" };
+export function meaning([f, n]) {
+  const noun = nouns[n];
+  // A phrase that is too long is shown as the noun alone, and acts like it.
+  const act = label([f, n]) === noun ? "bring" : verbs[f];
+  return { noun, n, f: label([f, n]) === noun ? 0 : f, does: act === "reply" ? act : special[noun] ?? act };
+}
 function drift(old, rng) {
   // Change one half of the label and leave the other.
   for (let i = 0; i < 20; i++) {
@@ -26,8 +42,9 @@ function drift(old, rng) {
 function chord(rng, i) {
   return (i + 1 + pick(rng, N - 1)) % N;
 }
-// ring is a tour of every page. Whatever else changes, each page keeps its
-// link to the next one on the tour, so every page can reach every other.
+// ring is a tour of every page. Whatever else changes, each page links to its
+// neighbours on the tour, so every page can reach every other. Only the first
+// of each pair of chords is used now, and slot not at all; saved states have both.
 export function create(rng) {
   const g = { v: 1, ring: [...Array(N).keys()], chords: [], labels: [], slot: [] };
   for (let i = N - 1; i > 0; i--) {
@@ -72,23 +89,30 @@ export function valid(g) {
   }
 }
 export const onward = (g, i) => g.ring[(g.ring.indexOf(i) + 1) % N];
-// The three links on page i as [destination, label].
+export const back = (g, i) => g.ring[(g.ring.indexOf(i) + N - 1) % N];
+// The three links on page i as [destination, label]: onward, back, and
+// somewhere that is neither. The labels are for the buttons.
 export function links(g, i) {
-  const to = [...g.chords[i]];
-  to.splice(g.slot[i], 0, onward(g, i));
-  return to.map((d, k) => [d, label(g.labels[i][k])]);
+  const to = [onward(g, i), back(g, i)];
+  let other = g.chords[i][0];
+  while (other === i || to.includes(other)) other = (other + 1) % N;
+  return [...to, other].map((d, k) => [d, label(g.labels[i][k])]);
 }
+// What changes when somebody leaves a room. The tour itself does not.
 export function mutate(g, rng, near = pick(rng, N)) {
-  const a = pick(rng, N),
-    b = pick(rng, N);
-  [g.ring[a], g.ring[b]] = [g.ring[b], g.ring[a]];
   for (const i of [near, pick(rng, N), pick(rng, N)]) {
-    g.chords[i][pick(rng, 2)] = chord(rng, i);
-    g.slot[i] = pick(rng, 3);
+    g.chords[i][0] = chord(rng, i);
     const k = pick(rng, 3);
     g.labels[i][k] = drift(g.labels[i][k], rng);
     distinct(g, i, rng);
   }
+}
+// What changes overnight: two rooms also trade places on the tour.
+export function shuffle(g, rng) {
+  const a = pick(rng, N),
+    b = pick(rng, N);
+  [g.ring[a], g.ring[b]] = [g.ring[b], g.ring[a]];
+  mutate(g, rng);
 }
 // A saved graph from when there were fewer pages keeps everything it had.
 // Each new page is let into the tour somewhere and given links of its own.
@@ -112,6 +136,6 @@ export function restore(old) {
 export function advanceGraph(world) {
   const rng = random((world?.day ?? 0) * 104729 + 17);
   const g = restore(world?.state);
-  for (let i = 0; i < 6; i++) mutate(g, rng);
+  for (let i = 0; i < 6; i++) shuffle(g, rng);
   return g;
 }

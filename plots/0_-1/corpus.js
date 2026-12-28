@@ -1,4 +1,5 @@
-// Link labels are a frame plus a noun, so they can drift one half at a time.
+// Button labels are a frame plus a noun, so they can drift one half at a time.
+// Saved states refer to both by number: add to the end, never remove.
 export const frames = [
   "_", "the smaller _", "accept the _", "more _", "print this _", "_ (cont.)",
   "regional _", "about the _", "former _", "_ by weight", "return to _",
@@ -12,11 +13,6 @@ export const nouns = [
   "hinges", "Ordnance", "carpet", "siblings", "weather", "horn", "margarine",
   "tide", "corridor", "footnotes", "lamp", "Denmark", "applause", "wool",
   "bungalow", "Keith", "salt",
-];
-export const closers = [
-  "CLOSE", "close (2)", "no thank you", "not today", "I have read it", "OK",
-  "OK OK", "keep the notice", "remind the notice", "minimise", "it was me",
-  "Yes / Yes",
 ];
 export const statuses = [
   "Results 11-20 of 6. Sorted by weight.",
@@ -85,12 +81,22 @@ export const popups = [
   ["Choir", "The altos have been asked to stop at the railings.", ["ASK AGAIN"], 5],
   ["Warranty", "Your bannister is covered for wind, applause and a further eleven years.", ["OK", "ELEVEN"], 1],
 ];
+// One for each room, in order. Whatever it says, it always leads there.
 export const slabs = [
-  "click here for gravel", "the lake (text only)", "back to previous weather",
-  "NEXT ROOM >>", "<< also next room", "members' stairs", "enlarge the hen",
-  "list of lists by height", "Denmark mirror", "if you are the ferry",
-  "low bandwidth carpet", "see Keith",
+  "home (upstairs)", "fig. 14 (see fig. 14)", "low bandwidth carpet", "NEXT ROOM >>",
+  "the lake (text only)", "click here for gravel", "our sponsors' hallway",
+  "<< also next room", "back to previous weather", "list of lists by height",
+  "Denmark mirror", "enlarge the hen", "see Keith", "if you are the ferry",
+  "members' stairs",
 ];
+// What can be chosen on the form: the room before, the room after, or each by turns.
+export const choices = ["left", "other left", "both, in turn"];
+export const chosen = [
+  ["Left it is. The left has been told.", "You have chosen left. It was this or left.", "Left: noted, and leaning."],
+  ["Other left selected. This is the popular one.", "The other left is on the other side of the left.", "Other left. Mr Pell would have said the same."],
+  ["Both, in turn. Please take turns.", "Both, starting with one of them.", "Both lefts will be used until they are level."],
+];
+export const bath = "Keith: It is time for your bath";
 export const minutes = [
   "MINUTES OF THE 41st MEETING. Present: all. Apologies: the west door. The minutes of the 42nd meeting were read and agreed. Mr Pell asked whether the lake was still being paid. It is. A vote was taken on the word 'mostly' and carried, mostly. The hinges were thanked individually.",
   "ITEM 4. GRAVEL. The new gravel has arrived and is older than the old gravel. Mrs Alder proposed walking on it. This was thought to be premature. It was agreed that the gravel be left out overnight and asked again. Action: everyone, except the person who normally does it.",
@@ -148,3 +154,40 @@ export const later = [
   "Page 9 of page 9 of page 9 of lake",
   "Hull 40 miles, Hull 40 miles, Hull 40 miles, Hull",
 ];
+// What is said when a button is pressed. Some buttons do nothing else.
+// By frame, for those.
+export const replies = {
+  2: ["You have accepted the _. It cannot now be returned to the shelf.", "Accepted. The _ will be told on Friday.", "Thank you for accepting the _. There were no other offers.", "Accepted, with the exception of the _."],
+  4: ["Printing the _ (1 of 1 of 1).", "The _ came out sideways. This is the correct way.", "Printed. Please collect the _ from Leicester.", "Out of paper. Used the _."],
+  6: ["The nearest regional _: Goole. The furthest: also Goole.", "In this region we say 'gravel'. We mean the _.", "Regional office for the _: closed, but warm.", "Your region has enough _."],
+  7: ["About the _: we would rather not.", "About the _: 40 metres, slightly downhill.", "About the _: see under the _.", "About the _: Mr Pell started it."],
+  8: ["The _ used to be a corridor. The corridor used to be Mrs Alder.", "Formerly the _. Currently also the _.", "The former _ sends its regards to the present one.", "No former _ on record. Several future."],
+  14: ["Our _. Please use your own.", "Ours since 1988. The _ has not been told.", "We share the _ with the other hall, on alternate knees.", "Our _ has gone to a meeting about itself."],
+  20: ["Mae'r llyn ar gau heddiw. (_)", "Dim byd i'w weld yma. (_)", "Mae'r cawl yn barod. (_)", "Nid yw'r ysgol yma. (_)"],
+  23: ["It is our policy not to discuss the _ with the _.", "Policy on the _: indoors only, and never twice.", "The _ policy was agreed by a show of hats.", "Under the policy, the _ may sit down after 6 pm."],
+};
+// By effect, for the rest.
+export const remarks = {
+  bring: ["The _, as requested.", "Your _ has arrived. Please sign the floor.", "One _. No receipt."],
+  smaller: ["Reduced to clear the _.", "Everything has been taken in at the _.", "This is the size the _ remembers."],
+  more: ["More has been added to the _. It was already full.", "Enlarged to show the _.", "There is now more of it than there is _."],
+  taller: ["Continued above.", "The _ continues overhead.", "(cont.) (cont.) (cont.)"],
+  weight: ["Weighed. The _ was heavier than Thursday.", "Everything has been put down.", "Gravity supplied by the _."],
+  turn: ["Returned to the _. The _ was facing the other way.", "Please face the back of the _.", "All items have been turned over to the _."],
+  schools: ["Suitable for ages 5 to 5.", "The _ has been simplified for schools.", "Colours supplied by the headmaster."],
+  decline: ["Declined. The _ took it well.", "The _ has been declined. All correspondence is closed.", "No further notices about the _."],
+  north: ["All notices have gone to stand in the north.", "North is that way. The _ pointed.", "Please form an orderly north."],
+  second: ["A second _ has been laid over the first.", "There is room for one more room.", "Both of these are the _."],
+  damp: ["The _ has got into everything.", "Rising _.", "Please keep the _ below your knees."],
+  also: ["See also. See also. See also.", "Others who saw the _ also saw these.", "Related to the _ by marriage."],
+  crowd: ["Showing notices 11-20 of the _.", "Now serving numbers 11 to 20.", "The rest of the _ has caught up."],
+  without: ["Half without the _.", "Some items were only here because of the _.", "Removed. It was mostly _."],
+  scatter: ["Unlisted. The _ could be anywhere.", "The order of the _ has been withdrawn.", "Items may have moved in transit."],
+  late: ["It is later than the _.", "The late _ is remembered by the light switch.", "Lights out at the request of the _."],
+  floor: ["Today's _ is this colour.", "The floor has been told about the _.", "Tomorrow's _ is not available until yesterday."],
+  rename: ["Renamed. All notices now mean something else.", "The _ is now known as the notices.", "Corrected in line with the _."],
+  snow: ["Weather.", "Coats earlier than advertised.", "The forecast was for indoors."],
+  spin: ["Variations 1 to 40, together.", "Everything has been given a turn.", "Clockwise members only."],
+  yellow: ["It is all margarine now.", "Spread evenly.", "This used to be butter."],
+  jump: ["Thank you. Thank you. Please sit down.", "A standing ovation from the furniture.", "Encore of the floor."],
+};
